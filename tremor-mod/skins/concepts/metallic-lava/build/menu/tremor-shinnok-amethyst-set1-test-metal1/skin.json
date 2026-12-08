@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "id": "tremor-shinnok-amethyst-set1-test-metal1",
+  "title": "Набор 1 — тест: Металлический: индиго и зелёные щели",
+  "hero_id": "Tremor",
+  "hero_title": "Тремор",
+  "set": "set1",
+  "set_title": "Набор 1",
+  "palette": "test-metal1",
+  "palette_title": "Тест: Металлический: индиго и зелёные щели",
+  "packages": {
+    "CHAR_Tremor_A.xxx": {
+      "size": 57606144,
+      "original_sha256": "60ec5299abf58bd001a72772e9de06c8c4333a7262d2849b6d22574596bfa591",
+      "result_sha256": "86a67c20c1a3d89aad767b78eee36f4c17fd8a37a87596ad0686140fd8266786",
+      "patch": "CHAR_Tremor_A.patch"
+    },
+    "Char_Tremor_A_ScriptAssets.xxx": {
+      "size": 54001664,
+      "original_sha256": "e98fd1e42f9e9f708b30510310f89b7262078edfa27cb7e2dbfcd2ddfad191de",
+      "result_sha256": "f1701a402900605bfadc70d09d6ae7ba848c72cb3a78ca02320378b708bc010f",
+      "patch": "Char_Tremor_A_ScriptAssets.patch"
+    },
+    "TRAIT_TREMOR1_SCRIPTASSETS.xxx": {
+      "size": 9699328,
+      "original_sha256": "adcfdf7feabbfab7203660a693bc9b065a637a5200f33d8c3ab16a9570f7d2ac",
+      "result_sha256": "f7176bf41996006e1b3b36d8987dea1a1d1ab943696c9e58f67da2c558706919",
+      "patch": "TRAIT_TREMOR1_SCRIPTASSETS.patch"
+    },
+    "UI_PS_TREMOR_SCRIPTASSETS.xxx": {
+      "size": 10977280,
+      "original_sha256": "72baa39b28535699d1ee52cfa5a69866fc239a2c418d9b0ce6554d69d4c0f640",
+      "result_sha256": "cc6e79b850dd4aa040975a1781604036400be265e789ce74ecda17f068eb8292",
+      "patch": "UI_PS_TREMOR_SCRIPTASSETS.patch"
+    },
+    "TRAIT_TREMOR3_SCRIPTASSETS.xxx": {
+      "size": 9404416,
+      "original_sha256": "25b12aff84094c5dd4738ca16c83f2db6181ed17c979da4ef9f780e3de03fec2",
+      "result_sha256": "b39d334c10b2e108a392c017f27f63ebcf792b5dda11e2eb948d66794a9ea059",
+      "patch": "TRAIT_TREMOR3_SCRIPTASSETS.patch"
+    }
+  }
+}

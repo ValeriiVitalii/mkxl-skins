@@ -1,0 +1,7 @@
+file 57606144 header on disk 52238 uncompressed 101040991 chunks 212 blocks 791
+first chunk starts at uncompressed 47150 | name table at 47150 | import table at 191319 | export table at 198931 count 7098
+last chunk: uncomp_off 100601637 size 439354 block size 131072 ends at 101040991
+chunk uncompressed sizes: [24686, 110372, 115647, 118489, 138133] ... 524288
+bytes used 57582289 padding at end 23855
+gain from LZO1X-999 recompression of every block 6385783
+zeroing the old slot of Tremor_A (2215565 bytes) frees 1585861 compressed bytes; the mesh itself compresses to 1388875

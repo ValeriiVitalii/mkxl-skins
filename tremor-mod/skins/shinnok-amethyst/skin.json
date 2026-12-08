@@ -1,0 +1,486 @@
+{
+  "CHAR_Tremor_A": {
+    "textures": {
+      "Tremor_A1_Diff": "Tremor_A1_Diff.png",
+      "Tremor_A1_Pmsk": "Tremor_A1_Pmsk.png",
+      "Tremor_A1_Norm": "Tremor_A1_Norm.png"
+    },
+    "materials": {
+      "TR_A1_Skin_T1_Crystal_MIC": {
+        "BaseColor": [
+          0.24,
+          0.02,
+          0.6,
+          1.0
+        ],
+        "ALTERNATE_AlbedoTint": [
+          0.8,
+          0.07,
+          2.0,
+          1.0
+        ],
+        "GlowColor": [
+          0.5,
+          2.6,
+          0.08,
+          1.0
+        ],
+        "GlowColor_Alt": [
+          2.6,
+          0.4,
+          5.4,
+          1.0
+        ],
+        "BaseColor_Alt": [
+          3.0,
+          0.25,
+          7.5,
+          1.0
+        ]
+      },
+      "Tremor_CrystalMimic_MIC": {
+        "MainTint": [
+          0.4,
+          0.04,
+          0.9,
+          1.0
+        ],
+        "Refraction_Tint": [
+          0.55,
+          0.2,
+          0.9,
+          0.0
+        ],
+        "Environment_Tint": [
+          0.6,
+          0.35,
+          0.9,
+          0.0
+        ]
+      },
+      "TR_A1_Cloth1_AP_MIC": {
+        "PRIMARY_AlbedoTint": [
+          31.5,
+          28.9,
+          36.4,
+          1.0
+        ],
+        "ALTERNATE_AlbedoTint": [
+          31.5,
+          28.9,
+          36.4,
+          1.0
+        ]
+      },
+      "TR_A1_Leather1_AP_MIC": {
+        "PRIMARY_AlbedoTint": [
+          0.5,
+          0.46,
+          0.42,
+          1.0
+        ],
+        "ALTERNATE_AlbedoTint": [
+          2.4,
+          2.2,
+          1.7,
+          1.0
+        ]
+      },
+      "TR_A1_Leather2_AP_MIC": {
+        "ALTERNATE_AlbedoTint": [
+          2.4,
+          2.2,
+          1.7,
+          1.0
+        ]
+      },
+      "TR_A1_Metal_AP_MIC": {
+        "PRIMARY_AlbedoTint": [
+          2.4,
+          2.2,
+          1.7,
+          1.0
+        ]
+      }
+    },
+    "scalars": {
+      "TR_A1_Metal_MIC": {
+        "PRIMARY_Specularity": 1.0,
+        "PRIMARY_Metallic": 0.95
+      }
+    },
+    "add_colors": {
+      "TR_A1_Leather2_AP_MIC": {
+        "template": "TR_A1_Leather1_AP_MIC",
+        "colors": {
+          "PRIMARY_AlbedoTint": [
+            0.5,
+            0.46,
+            0.42,
+            1.0
+          ]
+        },
+        "drop_scalars": [
+          "PRIMARY_DetailNormal_Tiling",
+          "ALTERNATE_DetailNormal_Blend"
+        ]
+      },
+      "TR_A1_Cloth1_MIC": {
+        "template": "TR_A1_Cloth1_AP_MIC",
+        "colors": {
+          "PRIMARY_AlbedoTint": [
+            0.75,
+            0.55,
+            1.0,
+            1.0
+          ],
+          "ALTERNATE_AlbedoTint": [
+            0.75,
+            0.55,
+            1.0,
+            1.0
+          ]
+        },
+        "drop_scalars": [
+          "PRIMARY_DetailNormal_Blend",
+          "PRIMARY_Metallic",
+          "ALTERNATE_DetailAO_Blend"
+        ]
+      },
+      "TR_A1_Leather1_MIC": {
+        "template": "TR_A1_Leather1_AP_MIC",
+        "colors": {
+          "PRIMARY_AlbedoTint": [
+            0.6,
+            0.58,
+            0.72,
+            1.0
+          ],
+          "ALTERNATE_AlbedoTint": [
+            0.8,
+            0.82,
+            0.95,
+            1.0
+          ]
+        },
+        "drop_scalars": [
+          "PRIMARY_DetailNormal_Blend",
+          "PRIMARY_Metallic"
+        ]
+      },
+      "TR_A1_Leather2_MIC": {
+        "template": "TR_A1_Leather1_AP_MIC",
+        "colors": {
+          "PRIMARY_AlbedoTint": [
+            0.6,
+            0.58,
+            0.72,
+            1.0
+          ],
+          "ALTERNATE_AlbedoTint": [
+            0.8,
+            0.82,
+            0.95,
+            1.0
+          ]
+        },
+        "drop_scalars": [
+          "PRIMARY_DetailNormal_Tiling",
+          "PRIMARY_Metallic",
+          "ALTERNATE_DetailNormal_Blend"
+        ]
+      },
+      "TR_A1_Metal_MIC": {
+        "template": "TR_A1_Metal_AP_MIC",
+        "colors": {
+          "PRIMARY_AlbedoTint": [
+            0.8,
+            0.82,
+            0.95,
+            1.0
+          ]
+        },
+        "drop_scalars": [
+          "PRIMARY_DetailNormal_Blend",
+          "PRIMARY_Roughness"
+        ]
+      }
+    }
+  },
+  "Char_Tremor_A_ScriptAssets": {
+    "materials": {
+      "Tremor_CrystalRock_MIC": {
+        "BaseColor": [
+          0.06,
+          0.005,
+          0.15,
+          1.0
+        ],
+        "GlowColor": [
+          1.0,
+          5.0,
+          0.2,
+          1.0
+        ],
+        "GlowColor_Alt": [
+          0.1,
+          0.5,
+          0.1,
+          1.0
+        ]
+      },
+      "Tremor_Projectile_Crystal_MIC": {
+        "BaseColor": [
+          0.06,
+          0.005,
+          0.15,
+          1.0
+        ],
+        "GlowColor": [
+          1.0,
+          5.0,
+          0.2,
+          1.0
+        ],
+        "GlowColor_Alt": [
+          0.1,
+          0.5,
+          0.1,
+          1.0
+        ]
+      },
+      "Tremor_RockFist_Crystal_MIC": {
+        "BaseColor": [
+          0.26,
+          0.02,
+          0.65,
+          1.0
+        ],
+        "GlowColor": [
+          0.32,
+          1.6,
+          0.05,
+          1.0
+        ],
+        "GlowColor_Alt": [
+          0.4,
+          2.0,
+          0.12,
+          1.0
+        ]
+      },
+      "Tremor_InteractRock_MIC": {
+        "BaseColor": [
+          0.28,
+          0.02,
+          0.7,
+          1.0
+        ],
+        "GlowColor": [
+          0.6,
+          3.0,
+          0.1,
+          1.0
+        ]
+      }
+    },
+    "particles": [
+      {
+        "match": "Crystal",
+        "hue_range": [
+          70,
+          230
+        ],
+        "min_sat": 0.2,
+        "tint": [
+          0.7,
+          0.12,
+          1.0
+        ],
+        "floor": 0.15
+      },
+      {
+        "match": "^TR_Ground(Pound|Quake)_",
+        "multiply": [
+          0.6,
+          1.15,
+          0.45
+        ]
+      }
+    ],
+    "references": [
+      {
+        "object": "Tremor_Projectile_Crystal_Sk",
+        "property": "Materials",
+        "index": 1,
+        "to": "Tremor_Buzzsaw_Crystal_MIC"
+      },
+      {
+        "object": "Tremor_Buzzsaw_Crystal_MIC",
+        "property": "Parent",
+        "to": "Tremor_Projectile_Crystal_MIC"
+      }
+    ],
+    "own_colors": {
+      "Tremor_Buzzsaw_Crystal_MIC": {
+        "template": "Tremor_Projectile_Crystal_MIC",
+        "colors": {
+          "GlowColor": [
+            0.06,
+            0.03,
+            0.12,
+            1.0
+          ],
+          "BaseColor": [
+            1.0,
+            0.8,
+            1.5,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  "TRAIT_TREMOR1_SCRIPTASSETS": {
+    "particles": [
+      {
+        "match": "^TR_Ground(Pound|Quake)_",
+        "multiply": [
+          0.6,
+          1.15,
+          0.45
+        ]
+      }
+    ]
+  },
+  "UI_PS_TREMOR_SCRIPTASSETS": {
+    "materials": {
+      "Tremor_RockFist_Crystal_MIC": {
+        "BaseColor": [
+          0.26,
+          0.02,
+          0.65,
+          1.0
+        ],
+        "GlowColor": [
+          0.32,
+          1.6,
+          0.05,
+          1.0
+        ],
+        "GlowColor_Alt": [
+          0.4,
+          2.0,
+          0.12,
+          1.0
+        ]
+      }
+    }
+  },
+  "TRAIT_TREMOR3_SCRIPTASSETS": {
+    "materials": {
+      "Tremor_Projectile_Crystal_MIC": {
+        "BaseColor": [
+          0.06,
+          0.005,
+          0.15,
+          1.0
+        ],
+        "GlowColor": [
+          1.0,
+          5.0,
+          0.2,
+          1.0
+        ],
+        "GlowColor_Alt": [
+          0.1,
+          0.5,
+          0.1,
+          1.0
+        ]
+      },
+      "Tremor_InteractRock_MIC": {
+        "BaseColor": [
+          0.28,
+          0.02,
+          0.7,
+          1.0
+        ],
+        "GlowColor": [
+          0.6,
+          3.0,
+          0.1,
+          1.0
+        ]
+      },
+      "Tremor_RockSumShort_MIC": {
+        "BaseColor": [
+          0.18,
+          0.16,
+          0.22,
+          1.0
+        ],
+        "GlowColor": [
+          0.9,
+          4.5,
+          0.15,
+          1.0
+        ],
+        "GlowColor_Alt": [
+          0.03,
+          0.16,
+          0.03,
+          1.0
+        ]
+      }
+    },
+    "particles": [
+      {
+        "match": "Crystal",
+        "hue_range": [
+          70,
+          230
+        ],
+        "min_sat": 0.2,
+        "tint": [
+          0.7,
+          0.12,
+          1.0
+        ],
+        "floor": 0.15
+      }
+    ],
+    "references": [
+      {
+        "object": "Tremor_Projectile_Crystal_Sk",
+        "property": "Materials",
+        "index": 1,
+        "to": "Tremor_Buzzsaw_Crystal_MIC"
+      },
+      {
+        "object": "Tremor_Buzzsaw_Crystal_MIC",
+        "property": "Parent",
+        "to": "Tremor_Projectile_Crystal_MIC"
+      }
+    ],
+    "own_colors": {
+      "Tremor_Buzzsaw_Crystal_MIC": {
+        "template": "Tremor_Projectile_Crystal_MIC",
+        "colors": {
+          "GlowColor": [
+            0.06,
+            0.03,
+            0.12,
+            1.0
+          ],
+          "BaseColor": [
+            1.0,
+            0.8,
+            1.5,
+            1.0
+          ]
+        }
+      }
+    }
+  }
+}

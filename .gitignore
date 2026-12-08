@@ -1,0 +1,20 @@
+# Файлы игры и всё, что из них собирается. В репозиторий не кладём: это данные игры, они весят гигабайты
+# и пересобираются из своей копии игры.
+*.xxx
+*.tfc
+*.patch
+tremor-mod/backup/
+tremor-mod/test-images/
+tremor-mod/out/
+tremor-mod/dist/
+tremor-mod/research/real-skin/build/
+tremor-mod/switcher/build/
+# Полноразмерные текстуры Тремора (карта нормалей — 25 МБ): их пишут paint_*.py из текстур игры.
+tremor-mod/skins/**/Tremor_A1_*.png
+
+.venv/
+__pycache__/
+.pytest_cache/
+.superpowers/
+.DS_Store
+*.log

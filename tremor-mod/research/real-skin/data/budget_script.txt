@@ -1,0 +1,7 @@
+file 54001664 header on disk 77766 uncompressed 85336330 chunks 204 blocks 711
+first chunk starts at uncompressed 72870 | name table at 72870 | import table at 242648 | export table at 254572 count 6686
+last chunk: uncomp_off 84985188 size 351142 block size 131072 ends at 85336330
+chunk uncompressed sizes: [10609, 38996, 71687, 72486, 88000] ... 524288
+bytes used 53980501 padding at end 21163
+gain from LZO1X-999 recompression of every block 4907448
+zeroing the old slot of Tremor_RockArms_Sk (1001722 bytes) frees 739796 compressed bytes; the mesh itself compresses to 670242

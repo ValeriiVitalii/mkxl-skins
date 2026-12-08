@@ -1,0 +1,7 @@
+imgui v1.91.5
+minhook v1.3.3
+nlohmann-json v3.11.3
+doctest v2.4.11
+stb 6b5799bae8a1fe3792691ef4b72ae26434c3e799
+crypto-algorithms cfbde48414baacf51fc7c74f275190881f037d32
+ultimate-asi-loader v9.7.1

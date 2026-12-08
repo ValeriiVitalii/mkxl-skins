@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "id": "tremor-blood-crystal-dark",
+  "title": "Кровавый кристалл, тёмный",
+  "hero_id": "Tremor",
+  "hero_title": "Тремор",
+  "packages": {
+    "CHAR_Tremor_A.xxx": {
+      "size": 57606144,
+      "original_sha256": "60ec5299abf58bd001a72772e9de06c8c4333a7262d2849b6d22574596bfa591",
+      "result_sha256": "aed9c95613a75e257ce4f245be2ca54afd112aea0102ac2ded6f22b5b5f5ef35",
+      "patch": "CHAR_Tremor_A.patch"
+    },
+    "Char_Tremor_A_ScriptAssets.xxx": {
+      "size": 54001664,
+      "original_sha256": "e98fd1e42f9e9f708b30510310f89b7262078edfa27cb7e2dbfcd2ddfad191de",
+      "result_sha256": "ef56c4bf0102dc535ba8cf73163d03a1ed025965e630b5e6a864a875854bef84",
+      "patch": "Char_Tremor_A_ScriptAssets.patch"
+    },
+    "TRAIT_TREMOR1_SCRIPTASSETS.xxx": {
+      "size": 9699328,
+      "original_sha256": "adcfdf7feabbfab7203660a693bc9b065a637a5200f33d8c3ab16a9570f7d2ac",
+      "result_sha256": "8dfbf53a76eb06c7a9d26c498681d5a4b49feb9ddaafb170a7c924402ae22d21",
+      "patch": "TRAIT_TREMOR1_SCRIPTASSETS.patch"
+    },
+    "UI_PS_TREMOR_SCRIPTASSETS.xxx": {
+      "size": 10977280,
+      "original_sha256": "72baa39b28535699d1ee52cfa5a69866fc239a2c418d9b0ce6554d69d4c0f640",
+      "result_sha256": "0b5fe46f405e6aedec66f60a10a43c643c53527d2e0cf938b796025efcbe8619",
+      "patch": "UI_PS_TREMOR_SCRIPTASSETS.patch"
+    },
+    "TRAIT_TREMOR3_SCRIPTASSETS.xxx": {
+      "size": 9404416,
+      "original_sha256": "25b12aff84094c5dd4738ca16c83f2db6181ed17c979da4ef9f780e3de03fec2",
+      "result_sha256": "84c29b10d859bbfa832905cb62de61938f51130eb09d0868dfdd998e5de37f77",
+      "patch": "TRAIT_TREMOR3_SCRIPTASSETS.patch"
+    }
+  }
+}
