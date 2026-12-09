@@ -80,10 +80,15 @@ def retint(rgb, hue_range, min_sat, tint, floor):
     return tuple(base + (peak - base) * t / top for t in tint)
 
 
-def recolor_system(pkg, system, fn, lights=False, start=0):
-    """Apply fn(rgb) -> rgb | None to every color sample of the system; returns how many changed."""
+def recolor_system(pkg, system, fn, lights=False, start=0, skip=None):
+    """Apply fn(rgb) -> rgb | None to every color sample of the system; returns how many changed.
+
+    skip(table) -> True оставляет таблицу как есть (например, с замороженными байтами, mkx_hvs.is_frozen).
+    """
     changed = 0
     for t in color_tables(pkg, system, lights, start):
+        if skip is not None and skip(t):
+            continue
         vals = list(struct.unpack_from(f'<{t.count}f', pkg.data, t.offset))
         hit = False
         for i in range(2, t.count, 3):

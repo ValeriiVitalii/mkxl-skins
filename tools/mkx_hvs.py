@@ -7,8 +7,11 @@
 
 Проверить файлы в игре так же, как она при запуске (по умолчанию — пакеты всех пунктов Skins/):
     python3 mkx_hvs.py <MK10> [файл.xxx ...]
+Какие объекты пакета нельзя менять (их сжатые команды лежат в проверяемых байтах):
+    python3 mkx_hvs.py --frozen <пакет.xxx> [...]
 """
 import argparse
+import bisect
 import glob
 import json
 import os
@@ -78,11 +81,17 @@ def last_checked(data):
     return max(end for _, end in checked_ranges(data))
 
 
-def editable_from(pkg):
-    """Распакованное смещение, с которого правки пакета (mkx_package.Package) не трогают хеш.
+def clip(ranges, start, end):
+    """Части диапазонов ranges внутри [start, end) в координатах от start."""
+    return [(max(a, start) - start, min(b, end) - start) for a, b in ranges if a < end and b > start]
 
-    Правка блока меняет его сжатые байты, заголовок его чанка и сдвигает всё дальше. Поэтому править можно только чанки,
-    которые в сжатом файле начинаются после последнего проверяемого байта.
+
+def editable_from(pkg):
+    """Распакованное смещение, с которого правки пакета (mkx_package.Package) не ограничены ничем.
+
+    С этого места начинаются чанки, которые в сжатом файле лежат за последним проверяемым байтом: их можно пережимать
+    как угодно. Раньше Package.save сохраняет сжатую длину каждого блока и дословно оставляет команды в проверяемых
+    байтах, поэтому там нельзя менять только замороженные байты (frozen_ranges).
     """
     from mkx_package import CHUNK_ENTRY, CHUNK_TABLE_OFF
     last = last_checked(pkg._file)
@@ -90,6 +99,87 @@ def editable_from(pkg):
         if CHUNK_ENTRY.unpack_from(pkg.header, CHUNK_TABLE_OFF + i * CHUNK_ENTRY.size)[2] >= last:
             return ch.uncomp_off
     return len(pkg.data)
+
+
+def frozen_ranges(pkg):
+    """Распакованные байты пакета, которые Package.save не даст менять из-за проверки при запуске: [(начало, конец)]
+    по порядку.
+
+    Это литералы, которые лежат в проверяемых байтах файла, и совпадения, команда которых (вместе с её 1–3
+    литералами) задевает проверяемые байты: и их выход, и источник, откуда они копируют. Правка любого одного
+    такого байта — ValueError. Правка остальных байт до editable_from обычно проходит, но не обязана: участок между
+    замороженными командами должен пережаться ровно в прежнюю длину.
+    """
+    if getattr(pkg, '_frozen', None) is None:
+        import mkx_lzo
+        ranges = checked_ranges(pkg._file)
+        out = []
+        for b in pkg.layout():
+            keep = clip(ranges, b.pos, b.pos + b.size)
+            if keep:
+                raw = pkg.chunks[b.chunk].payloads[b.index]
+                out += [(b.out + x, b.out + y) for x, y in mkx_lzo.frozen(raw, keep)]
+        pkg._frozen = mkx_lzo.merge(out)
+    return pkg._frozen
+
+
+def frozen_count(ranges, start, end):
+    """Сколько байт [start, end) попадает в отсортированные непересекающиеся ranges."""
+    i = max(0, bisect.bisect_right(ranges, (start,)) - 1)
+    n = 0
+    for a, b in ranges[i:]:
+        if a >= end:
+            break
+        n += max(0, min(b, end) - max(a, start))
+    return n
+
+
+def is_frozen(pkg, start, end):
+    """Задевает ли правка распакованных байт [start, end) замороженные байты пакета (frozen_ranges)."""
+    return frozen_count(frozen_ranges(pkg), start, end) > 0
+
+
+def frozen_objects(pkg):
+    """Что в пакете заморожено: (таблицы, объекты).
+
+    Таблицы — [(название, заморожено байт, всего байт)]: имён, импортов, экспортов и «прочее» (замороженное вне
+    таблиц и объектов). Объекты — [(класс, имя, заморожено, размер)] с замороженными байтами, больше — раньше.
+    """
+    from mkx_package import (EXPORT_COUNT_OFF, EXPORT_ENTRY, EXPORT_OFFSET_OFF, IMPORT_COUNT_OFF, IMPORT_ENTRY,
+                             IMPORT_OFFSET_OFF, NAME_OFFSET_OFF)
+    fr = frozen_ranges(pkg)
+    d = pkg.data
+    names = struct.unpack_from('<Q', d, NAME_OFFSET_OFF)[0]
+    names_end = names + sum(4 + len(n) + 1 for n in pkg.names)
+    imports = struct.unpack_from('<Q', d, IMPORT_OFFSET_OFF)[0]
+    imports_end = imports + struct.unpack_from('<I', d, IMPORT_COUNT_OFF)[0] * IMPORT_ENTRY.size
+    exports = struct.unpack_from('<Q', d, EXPORT_OFFSET_OFF)[0]
+    exports_end = exports + struct.unpack_from('<I', d, EXPORT_COUNT_OFF)[0] * EXPORT_ENTRY.size
+    spans = [('таблица имён', names, names_end), ('таблица импортов', imports, imports_end),
+             ('таблица экспортов', exports, exports_end)]
+    tables = [(name, frozen_count(fr, a, b), b - a) for name, a, b in spans]
+    objects = [(e.class_name, e.name, frozen_count(fr, e.offset, e.offset + e.size), e.size) for e in pkg.exports]
+    objects = sorted((o for o in objects if o[2]), key=lambda o: (-o[2], o[0], o[1]))
+    other = sum(b - a for a, b in fr) - sum(t[1] for t in tables) - sum(o[2] for o in objects)
+    return tables + [('прочее', other, None)], objects
+
+
+def _num(n):
+    return f'{n:,}'.replace(',', ' ')
+
+
+def print_frozen(path):
+    from mkx_package import Package
+    pkg = Package.load(path)
+    tables, objects = frozen_objects(pkg)
+    total = sum(b - a for a, b in frozen_ranges(pkg))
+    print(f'{os.path.basename(path)}: заморожено {_num(total)} байт распакованных данных; '
+          f'без ограничений — с {editable_from(pkg):#x}')
+    print(f'{"заморожено":>12} {"всего":>12}  что')
+    for name, n, size in tables:
+        print(f'{_num(n):>12} {_num(size) if size is not None else "":>12}  {name}')
+    for cls, name, n, size in objects:
+        print(f'{_num(n):>12} {_num(size):>12}  {cls}:{name}')
 
 
 def check(orig, res, name):
@@ -127,9 +217,17 @@ def check_game(game, files=None):
 
 def main():
     ap = argparse.ArgumentParser(description='Пройдут ли файлы игры проверку хешей при запуске')
-    ap.add_argument('game', help='папка игры MK10')
+    ap.add_argument('game', nargs='?', help='папка игры MK10')
     ap.add_argument('files', nargs='*', help='файлы в Asset/; по умолчанию пакеты всех пунктов Skins/')
+    ap.add_argument('--frozen', nargs='+', metavar='ПАКЕТ',
+                    help='вместо проверки: какие объекты пакетов .xxx нельзя менять (frozen_ranges)')
     args = ap.parse_args()
+    if args.frozen:
+        for path in args.frozen:
+            print_frozen(path)
+        return 0
+    if not args.game:
+        ap.error('нужна папка игры MK10 или --frozen')
     result = check_game(args.game, args.files or None)
     for name, ok in result:
         print(('ok    ' if ok else 'FAIL  ') + name)

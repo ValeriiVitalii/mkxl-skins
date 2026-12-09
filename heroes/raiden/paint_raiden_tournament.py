@@ -9,15 +9,20 @@ final_2_violet): каждый цвет — то, как освещённая ч�
 - CHAR_Raiden_B: оттенки кимоно, обмоток, пояса с воротом, капюшона (основная окраска и Option), свечение
   глаз; кромка вспышек тела FX_EdgeColor — только с --edge. Шляпа остаётся соломенной (см. Skin.hat);
 - Char_Raiden_B_ScriptAssets: частицы молний и их свет, цветные текстуры молний, свечение шляпы третьей вариации;
+  свет сцен рентгена (LightColor у MwyActorFactoryFXLight и MwyActorFactoryPointLightMovable) — только с
+  --scene-lights;
 - TRAIT_Raiden1/2/3_ScriptAssets: частицы и текстуры эффектов, которых нет в пакете костюма (искры у рук
-  «Бога грома», ловушка «Повелителя бурь»). Эти пакеты общие для всех костюмов Рейдена.
+  «Бога грома», молнии на теле и телепорты Вытеснителя, ловушка «Повелителя бурь»). Эти пакеты общие для всех
+  костюмов Рейдена.
 
-Игра при запуске сверяет хеш первых мегабайт каждого пакета (mkx_hvs). Всё, что лежит в чанках до последнего
-проверяемого байта, остаётся как в оригинале. Поэтому частицы Вытеснителя и Повелителя бурь (TRAIT_Raiden2/3)
-остаются синими, перекрашиваются только текстуры молний этих пакетов.
+Игра при запуске сверяет хеш начала каждого пакета (mkx_hvs). Package.save сохраняет сжатую длину блоков в
+проверяемой части и дословно оставляет команды LZO в окнах хеша, поэтому частицы и текстуры красятся во всех
+трёх TRAIT-пакетах. Нельзя менять только замороженные байты (mkx_hvs.frozen_ranges): таблица цвета или текстура,
+которая их задевает, пропускается и попадает в отчёт. Итог сверяет mkx_hvs.check.
 
 Запуск из корня репозитория (оригиналы пакетов — в tools/backup/):
-    .venv/bin/python heroes/raiden/paint_raiden_tournament.py tools/out
+    .venv/bin/python heroes/raiden/paint_raiden_tournament.py tools/out [--skin crimson] [--edge] [--scene-lights]
+        [--id-prefix ...]
 """
 import argparse
 import dataclasses
@@ -72,6 +77,9 @@ class Skin:
     # Кромка вспышек тела FX_EdgeColor живёт в хвостах скомпилированных материалов. Холодный старт с ней прошёл
     # (9.12); по умолчанию выключена, пока пункты с кромкой тестовые.
     edge: bool = False
+    # Свет сцен рентгена (SCENE_LIGHTS). Порядок байт FColor выведен из пакета, в игре не проверен; по умолчанию
+    # выключен.
+    scene_lights: bool = False
     # MIC -> поправка оттенка по каналам по кадру из игры, где модель промахнулась.
     gain: dict = dataclasses.field(default_factory=dict)
 
@@ -103,6 +111,10 @@ TEXTURES = ['FX_Electricity_ArcBolt_1_Diff', 'FX_Electricity_Growbolt_1_DiffA', 
             'FX_TYL_Electricity_2_Diff']
 TRAIT_TEXTURES = ['FX_Electricity_TriBolt_DiffA', 'FX_TYL_Electricity_2_Diff']
 BLUE = (180, 300)  # оттенки молний оригинала, градусы
+# Источники света сцен рентгена Raiden_XRAY (и её вариантов _F, _GO, _MB, _MT) в Char_Raiden_B_ScriptAssets:
+# 15 FXLight с LightColor 2d 87 ff 00 и 5 PointLightMovable с 2d 87 e1 00. Если байты идут как R, G, B, A, это
+# голубой (45, 135, 255) — цвет молний; при B, G, R, A был бы оранжевый.
+SCENE_LIGHTS = {'MwyActorFactoryFXLight': (45, 135, 255), 'MwyActorFactoryPointLightMovable': (45, 135, 225)}
 
 
 def lin(hex_or_rgb):
@@ -288,21 +300,49 @@ def recolor_texture(pkg, name, hue):
 
 
 def recolor_fx(pkg, skin, textures):
-    light, limit = lightning_rgb(skin), mkx_hvs.editable_from(pkg)
+    """Все таблицы цвета частиц и их света, текстуры textures. Таблица или текстура, задевающая замороженные байты
+    (mkx_hvs.is_frozen), остаётся как есть и попадает в отчёт."""
+    light = lightning_rgb(skin)
     systems = sorted({e.name for e in pkg.exports if e.class_name == 'ParticleSystem'})
     fn = lambda c: mkx_particles.retint(c, BLUE, 0.1, light, 0.2)  # noqa: E731
-    colors = sum(mkx_particles.recolor_system(pkg, s, fn, lights=True, start=limit) for s in systems)
-    report = [f'частицы и их свет: {len(systems)} систем, {colors} цветов']
-    kept = sorted({s for s in systems for t in mkx_particles.color_tables(pkg, s, lights=True) if t.offset < limit})
+    tables, kept, colors = 0, [], 0
+    for system in systems:
+        def skip(t, system=system):
+            frozen = mkx_hvs.is_frozen(pkg, t.offset, t.offset + 4 * t.count)
+            if frozen:
+                kept.append(f'{system}.{t.module}')
+            return frozen
+        tables += len(mkx_particles.color_tables(pkg, system, lights=True))
+        colors += mkx_particles.recolor_system(pkg, system, fn, lights=True, skip=skip)
+    report = [f'частицы и их свет: {len(systems)} систем, {tables} таблиц, {colors} цветов']
     if kept:
-        report.append(f'в проверяемой игрой части, остаются как в оригинале: {", ".join(kept)}')
+        report.append(f'таблицы с замороженными байтами, остаются как в оригинале: {", ".join(kept)}')
     hue = int(round(Image.new('RGB', (1, 1), srgb(lin(skin.lightning))).convert('HSV').getpixel((0, 0))[0]))
     for t in textures:
-        if pkg.export(t).offset < limit:
-            report.append(f'текстура {t} в проверяемой игрой части, не тронута')
+        e = pkg.export(t)
+        if mkx_hvs.is_frozen(pkg, e.offset, e.offset + e.size):
+            report.append(f'текстура {t} задевает замороженные байты, не тронута')
             continue
         report.append(f'текстура {t}: синего {recolor_texture(pkg, t, hue):.0%}')
     return report
+
+
+def patch_scene_lights(pkg, skin):
+    """LightColor источников света сцен (SCENE_LIGHTS): цвет молний в sRGB с прежним максимумом канала, четвёртый
+    байт как был. Порядок байт R, G, B, A — предположение."""
+    rgb = tuple(int(skin.lightning.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4))
+    done = 0
+    for e in pkg.exports:
+        if e.class_name not in SCENE_LIGHTS:
+            continue
+        pos = next(p for name, _, p, size in mm._tags(pkg, e.offset) if name == 'LightColor' and size == 4)
+        old = tuple(pkg.data[pos:pos + 3])
+        if old != SCENE_LIGHTS[e.class_name]:
+            raise ValueError(f'{e.name}: LightColor {old}, а не {SCENE_LIGHTS[e.class_name]}')
+        peak = max(old)
+        pkg.data[pos:pos + 3] = bytes(round(c * peak / max(rgb)) for c in rgb)
+        done += 1
+    return f'свет сцен рентгена: {done} источников, LightColor -> {skin.lightning} с прежней яркостью'
 
 
 def paint_script(pkg, skin):
@@ -312,6 +352,8 @@ def paint_script(pkg, skin):
     peak = max(old[:3])
     mm.set_vector_param(pkg, mic, param, tuple(c * peak for c in lightning_rgb(skin)) + (old[3],))
     report.append(f'{mic}.{param}: {tuple(round(x, 2) for x in old)} -> цвет молний той же силы')
+    if skin.scene_lights:
+        report.append(patch_scene_lights(pkg, skin))
     return report
 
 
@@ -331,19 +373,22 @@ def first_change(pkg):
 
 
 def paint_package(src, dst, name, skin):
-    """Пакет src (оригинал или пакет с экипировкой) -> dst того же размера, правки только за проверяемой игрой
-    частью."""
+    """Пакет src (оригинал или пакет с экипировкой) -> dst того же размера. Замороженные байты не даст изменить
+    Package.save, итог сверяет mkx_hvs.check в build."""
     pkg = Package.load(src)
     report = PAINTERS[name](pkg, skin)
     first, limit = first_change(pkg), mkx_hvs.editable_from(pkg)
     if first is None:
         raise ValueError(f'{name}: покраска ничего не изменила')
-    if first < limit:
-        raise ValueError(f'{name}: правка в {first:#x}, а игра сверяет пакет до чанка с {limit:#x}')
+    a, b = np.frombuffer(pkg._orig[:limit], np.uint8), np.frombuffer(bytes(pkg.data[:limit]), np.uint8)
+    checked = int(np.count_nonzero(a != b))
     pkg.save(dst, target_size=os.path.getsize(src))
     if os.path.getsize(dst) != os.path.getsize(src):
         raise ValueError(f'{name}: размер {os.path.getsize(dst)} вместо {os.path.getsize(src)}')
-    return report + [f'первая правка {first:#x}, править можно с {limit:#x}']
+    if checked:
+        return report + [f'первая правка {first:#x}; в проверяемой части (до {limit:#x}) изменено {checked} байт — '
+                         f'пересжато без сдвига']
+    return report + [f'первая правка {first:#x}, проверяемая часть (до {limit:#x}) не тронута']
 
 
 def preview(skin, out_dir):
@@ -388,19 +433,34 @@ def build(skin, out_dir, bases=None):
     return meta, report
 
 
+def variant(skin, edge=False, scene_lights=False, id_prefix=None):
+    """Скин с ключами командной строки: id и название пункта говорят, что в нём включено."""
+    title, sid = skin.title, skin.id
+    if id_prefix:
+        sid = sid.replace('raiden-colors-test', id_prefix, 1)
+        title = title.replace(' (тест)', f' (тест, {id_prefix})')
+    if edge:
+        sid, title = sid + '-edge', title.replace(' (тест', ', с кромкой (тест')
+    if scene_lights:
+        sid, title = sid + '-lights', title.replace(' (тест', ', со светом сцен (тест')
+    return dataclasses.replace(skin, id=sid, title=title, edge=skin.edge or edge,
+                               scene_lights=skin.scene_lights or scene_lights)
+
+
 def main():
     ap = argparse.ArgumentParser(description='Скины турнирного Рейдена: «Багровый монах» и «Лиловая буря»')
     ap.add_argument('out', help='папка, в неё лягут <id>/ обоих скинов')
     ap.add_argument('--skin', choices=sorted(SKINS), action='append', help='только этот скин (можно повторить)')
     ap.add_argument('--edge', action='store_true', help='красить и FX_EdgeColor; id получает суффикс -edge')
+    ap.add_argument('--scene-lights', action='store_true',
+                    help='красить свет сцен рентгена (порядок байт не проверен в игре); id получает суффикс -lights')
+    ap.add_argument('--id-prefix', help='вместо raiden-colors-test в id пункта, например raiden-lightning-test')
     args = ap.parse_args()
     for key in args.skin or SKINS:
-        skin = SKINS[key]
-        if args.edge:
-            skin = dataclasses.replace(skin, id=skin.id + '-edge', edge=True,
-                                       title=skin.title.replace(' (тест)', ', с кромкой (тест)'))
+        skin = variant(SKINS[key], args.edge, args.scene_lights, args.id_prefix)
         meta, report = build(skin, os.path.join(args.out, skin.id))
-        print(f'{skin.id}: шляпа остаётся соломенной (на листе {skin.hat}), кромка вспышек {"своя" if skin.edge else "голубая"}')
+        print(f'{skin.id}: шляпа остаётся соломенной (на листе {skin.hat}), кромка вспышек '
+              f'{"своя" if skin.edge else "голубая"}, свет сцен {"свой" if skin.scene_lights else "голубой"}')
         for name, lines in report.items():
             print(' ', name)
             for line in lines:

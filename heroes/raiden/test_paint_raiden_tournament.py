@@ -19,7 +19,9 @@ CHAR = os.path.join(r.BACKUP, 'CHAR_Raiden_B.xxx')
 SCRIPT = os.path.join(r.BACKUP, 'Char_Raiden_B_ScriptAssets.xxx')
 TRAIT = {n: os.path.join(r.BACKUP, n + '.xxx') for n in r.PAINTERS if n.startswith('TRAIT_')}
 CRIMSON, VIOLET = r.SKINS['crimson'], r.SKINS['violet']
-SYSTEMS = {'TRAIT_Raiden2_ScriptAssets': 11, 'TRAIT_Raiden3_ScriptAssets': 17}
+# Системы и таблицы цвета частиц со светом.
+TABLES = {'TRAIT_Raiden1_ScriptAssets': (25, 85), 'TRAIT_Raiden2_ScriptAssets': (11, 30),
+          'TRAIT_Raiden3_ScriptAssets': (17, 58)}
 
 
 def screen(tint, lit, desaturate):
@@ -162,10 +164,10 @@ def off_target(h, skin, gamma=False):
 
 
 def blue_samples(pkg, skin=None, on_target=None):
-    """Синие отсчёты в таблицах частиц и их света за проверяемой игрой частью; on_target собирает перекрашенные."""
+    """Синие отсчёты во всех таблицах частиц и их света; on_target собирает перекрашенные."""
     found = 0
     for s in sorted({e.name for e in pkg.exports if e.class_name == 'ParticleSystem'}):
-        for t in mkx_particles.color_tables(pkg, s, lights=True, start=mkx_hvs.editable_from(pkg)):
+        for t in mkx_particles.color_tables(pkg, s, lights=True):
             vals = struct.unpack_from(f'<{t.count}f', pkg.data, t.offset)
             for i in range(2, t.count, 3):
                 rgb = vals[i:i + 3]
@@ -215,28 +217,84 @@ def test_fx_lights_recolored():
 
 
 @pytest.mark.parametrize('name', sorted(TRAIT))
-def test_trait_effects_recolored(name):
-    pkg = Package.load(TRAIT[name])
-    report = r.paint_trait(pkg, VIOLET)
+def test_trait_effects_recolored(name, tmp_path):
+    out = tmp_path / 'x.xxx'
+    report = r.paint_package(TRAIT[name], str(out), name, VIOLET)
+    orig, res = open(TRAIT[name], 'rb').read(), out.read_bytes()
+    mkx_hvs.check(orig, res, name)  # размер и хеш, который игра сверяет при запуске
+    pkg, base = Package.load(out), Package.load(TRAIT[name])
+    assert blue_samples(base) > 100
     assert blue_samples(pkg, VIOLET) == 0
     for t in r.TRAIT_TEXTURES:
         assert blue_share(pkg, t, VIOLET) < 0.02, t
-    assert r.first_change(pkg) >= mkx_hvs.editable_from(pkg)
-    # У Вытеснителя и Повелителя бурь все таблицы цвета частиц лежат в чанках, которые игра сверяет при запуске.
-    kept = any(line.startswith('в проверяемой игрой части') for line in report)
-    assert kept == (name != 'TRAIT_Raiden1_ScriptAssets')
-    if kept:
-        assert f'частицы и их свет: {SYSTEMS[name]} систем, 0 цветов' in report
+    systems, tables = TABLES[name]
+    assert f'частицы и их свет: {systems} систем, {tables} таблиц' in report[0]
+    assert not any('замороженн' in line for line in report)
+    # У Вытеснителя и Повелителя бурь таблицы лежат в блоках между окнами хеша: они пересжаты без сдвига.
+    checked = any(line.endswith('пересжато без сдвига') for line in report)
+    assert checked == (name != 'TRAIT_Raiden1_ScriptAssets')
+    base.data[:] = pkg.data
+    first = r.first_change(base)
+    assert (first < mkx_hvs.editable_from(base)) == checked
 
 
-def test_paint_package_refuses_edits_in_the_checked_part(tmp_path, monkeypatch):
-    def poke_checked(pkg, skin):
-        pkg.data[mkx_hvs.editable_from(pkg) - 64] ^= 1
+def test_frozen_tables_are_left_and_reported(monkeypatch):
+    pkg = Package.load(TRAIT['TRAIT_Raiden2_ScriptAssets'])
+    system = sorted({e.name for e in pkg.exports if e.class_name == 'ParticleSystem'})[0]
+    table = mkx_particles.color_tables(pkg, system, lights=True)[0]
+    real = mkx_hvs.is_frozen
+    monkeypatch.setattr(mkx_hvs, 'is_frozen', lambda p, a, b: a == table.offset or real(p, a, b))
+    report = r.paint_trait(pkg, CRIMSON)
+    assert f'таблицы с замороженными байтами, остаются как в оригинале: {system}.{table.module}' in report
+    n = 4 * table.count
+    assert pkg.data[table.offset:table.offset + n] == pkg._orig[table.offset:table.offset + n]
+
+
+def test_paint_package_refuses_frozen_bytes(tmp_path, monkeypatch):
+    def poke_frozen(pkg, skin):
+        a, b = mkx_hvs.frozen_ranges(pkg)[0]
+        pkg.data[a] ^= 1
         return []
-    monkeypatch.setitem(r.PAINTERS, 'TRAIT_Raiden2_ScriptAssets', poke_checked)
-    with pytest.raises(ValueError, match='игра сверяет пакет'):
+    monkeypatch.setitem(r.PAINTERS, 'TRAIT_Raiden2_ScriptAssets', poke_frozen)
+    with pytest.raises(ValueError, match='заморожены'):
         r.paint_package(TRAIT['TRAIT_Raiden2_ScriptAssets'], str(tmp_path / 'x.xxx'), 'TRAIT_Raiden2_ScriptAssets',
                         CRIMSON)
+    assert not (tmp_path / 'x.xxx').exists()
+
+
+def scene_light_colors(pkg):
+    out = []
+    for e in pkg.exports:
+        if e.class_name in r.SCENE_LIGHTS:
+            pos = next(p for n, _, p, size in mm._tags(pkg, e.offset) if n == 'LightColor')
+            out.append(bytes(pkg.data[pos:pos + 4]))
+    return out
+
+
+def test_scene_lights_only_with_the_flag():
+    plain = Package.load(SCRIPT)
+    r.paint_script(plain, CRIMSON)
+    assert scene_light_colors(plain) == [b'\x2d\x87\xff\x00'] * 15 + [b'\x2d\x87\xe1\x00'] * 5
+    lit = Package.load(SCRIPT)
+    report = r.paint_script(lit, r.variant(CRIMSON, scene_lights=True))
+    assert 'свет сцен рентгена: 20 источников, LightColor -> #ff1408 с прежней яркостью' in report
+    assert scene_light_colors(lit) == [bytes((255, 20, 8, 0))] * 15 + [bytes((225, 18, 7, 0))] * 5
+    exports, _ = changed_exports(lit)
+    extra = exports - changed_exports(plain)[0]
+    assert {c for _, c in extra} == set(r.SCENE_LIGHTS) and len(extra) == 2  # у всех экспортов одно имя на класс
+    assert sum(e.class_name in r.SCENE_LIGHTS for e in lit.exports) == 20
+    with pytest.raises(ValueError, match='LightColor'):  # покраска поверх покраски
+        r.patch_scene_lights(lit, VIOLET)
+
+
+def test_variant_ids_and_titles():
+    v = r.variant(CRIMSON, edge=True, scene_lights=True, id_prefix='raiden-lightning-test')
+    assert v.id == 'raiden-lightning-test-crimson-edge-lights' and v.edge and v.scene_lights
+    assert v.title == 'Багровый монах, с кромкой, со светом сцен (тест, raiden-lightning-test)'
+    assert r.variant(VIOLET, id_prefix='raiden-lightning-test').id == 'raiden-lightning-test-violet'
+    plain = r.variant(VIOLET)
+    assert (plain.id, plain.title, plain.edge, plain.scene_lights) == (VIOLET.id, VIOLET.title, False, False)
+    assert r.variant(CRIMSON, edge=True).title == 'Багровый монах, с кромкой (тест)'
 
 
 def test_built_item(tmp_path):

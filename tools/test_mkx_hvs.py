@@ -80,3 +80,55 @@ def test_check_game_compares_asset_files_with_the_toc(tmp_path):
     data[0x3000] ^= 1
     (tmp_path / 'Asset' / 'A.xxx').write_bytes(data)
     assert mkx_hvs.check_game(str(tmp_path), ['A.xxx']) == [('A.xxx', False)]
+
+
+@pytest.fixture(scope='module')
+def raiden2():
+    return Package.load(os.path.join(BACKUP, 'TRAIT_Raiden2_ScriptAssets.xxx'))
+
+
+def test_frozen_bytes_of_raiden2(raiden2):
+    ranges = mkx_hvs.frozen_ranges(raiden2)
+    # Литералы в окнах и выход совпадений, команда которых задевает окно, — 141 783 байта (замер inwin.py); ещё 11 —
+    # совпадение, чьи хвостовые литералы лежат в окне; 17 000 — источники, откуда копируют замороженные совпадения.
+    assert sum(b - a for a, b in ranges) == 141_783 + 11 + 17_000
+    assert ranges[-1][1] <= mkx_hvs.editable_from(raiden2)
+    tables, objects = mkx_hvs.frozen_objects(raiden2)
+    assert [t[1] for t in tables] == [0, 0, 0, 0]
+    top = {f'{cls}:{name}': n for cls, name, n, size in objects[:4]}
+    assert top == {'ShaderCache:SeekFreeShaderCache_1': 99_166, 'StaticMesh:RA_BodyLightning_WPOSphere_St': 25_357,
+                   'Texture2D:RA_Lightning_Block_Pmsk': 20_305, 'AnimSequence:Brutality_Victory_Into': 13_841}
+    a, b = ranges[0]
+    assert mkx_hvs.is_frozen(raiden2, a - 1, a + 1) and not mkx_hvs.is_frozen(raiden2, a - 1, a)
+    assert not mkx_hvs.is_frozen(raiden2, b, b + 100)
+
+
+def test_frozen_bytes_of_char_raiden():
+    p = Package.load(os.path.join(BACKUP, 'CHAR_Raiden_B.xxx'))
+    tables, objects = mkx_hvs.frozen_objects(p)
+    assert dict((t[0], t[1]) for t in tables)['таблица экспортов'] == 50_459
+    assert [(o[1], o[2]) for o in objects] == [('SeekFreeShaderCache_0', 188_798)]
+    assert sum(b - a for a, b in mkx_hvs.frozen_ranges(p)) == 50_459 + 188_798
+
+
+def test_editing_any_frozen_byte_is_refused(raiden2, tmp_path):
+    ranges = mkx_hvs.frozen_ranges(raiden2)
+    rng = random.Random(2)
+    for a, b in rng.sample(ranges, 25):
+        pos = rng.randrange(a, b)
+        raiden2.data[:] = raiden2._orig
+        raiden2.data[pos] ^= 0x01
+        with pytest.raises(ValueError, match='заморожены'):
+            raiden2.save(tmp_path / 'x.xxx', target_size=len(raiden2._file))
+    raiden2.data[:] = raiden2._orig
+
+
+def test_frozen_command_line(capsys, monkeypatch):
+    path = os.path.join(BACKUP, 'TRAIT_Raiden2_ScriptAssets.xxx')
+    monkeypatch.setattr('sys.argv', ['mkx_hvs.py', '--frozen', path])
+    assert mkx_hvs.main() == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == 'TRAIT_Raiden2_ScriptAssets.xxx: заморожено 158 794 байт распакованных данных; ' \
+                     'без ограничений — с 0x24ff57'
+    assert '      99 166      540 108  ShaderCache:SeekFreeShaderCache_1' in out
+    assert any(line.endswith('таблица экспортов') for line in out)

@@ -1,6 +1,8 @@
 import struct
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
+import mkx_hvs
 import mkx_lzo
 
 PACKAGE_TAG = 0x9E2A83C1
@@ -40,12 +42,22 @@ class Chunk:
     payloads: list = field(repr=False)  # compressed bytes per block
 
 
+class BlockPos(NamedTuple):
+    chunk: int
+    index: int
+    pos: int  # сжатые байты в исходном файле
+    size: int
+    out: int  # смещение в распакованных данных
+    unc: int
+
+
 class Package:
     def __init__(self):
         self.header = b''
         self.chunks = []
         self.data = bytearray()
         self._orig = b''
+        self._file = b''
         self.names = []
 
     @classmethod
@@ -110,6 +122,21 @@ class Package:
             raise KeyError(f'{name}: found {len(found)} exports')
         return found[0]
 
+    def chunk_pos(self, i):
+        """Смещение чанка i (его заголовка) в исходном файле."""
+        return CHUNK_ENTRY.unpack_from(self.header, CHUNK_TABLE_OFF + i * CHUNK_ENTRY.size)[2]
+
+    def layout(self):
+        """Где лежит каждый блок в исходном файле: [BlockPos] по порядку."""
+        out = []
+        for ci, ch in enumerate(self.chunks):
+            pos, off = self.chunk_pos(ci) + CHUNK_HDR.size + BLOCK.size * len(ch.blocks), ch.uncomp_off
+            for bi, (comp, unc) in enumerate(ch.blocks):
+                out.append(BlockPos(ci, bi, pos, comp, off, unc))
+                pos += comp
+                off += unc
+        return out
+
     def _parse_names(self):
         count = struct.unpack_from('<I', self.data, NAME_COUNT_OFF)[0]
         pos = struct.unpack_from('<Q', self.data, NAME_OFFSET_OFF)[0]
@@ -121,43 +148,60 @@ class Package:
         self.names = names
 
     def save(self, path, target_size=None):
-        """Write the package; with target_size the file is padded to exactly that many bytes.
+        """Записать пакет; с target_size файл добивается ровно до этого размера.
 
-        The game compares every file's size with its table of contents (X64TOC.txt) and refuses
-        to start on a mismatch, so edited packages must keep the original size. It also hashes
-        windows of the first megabytes of the file (mkx_hvs), which must stay as they were.
+        Игра сверяет размер каждого файла с оглавлением (X64TOC.txt) и при расхождении не запускается, поэтому
+        изменённый пакет обязан сохранить размер. Ещё она хеширует окна первых мегабайт файла (mkx_hvs), и они
+        обязаны остаться прежними. Поэтому блоки чанков, которые начинаются до последнего проверяемого байта,
+        сохраняют сжатую длину (mkx_lzo.refit), а их команды в проверяемых диапазонах — остаются дословно.
+        Правка байт, которые выдают эти команды (mkx_hvs.frozen_ranges), — ValueError. В конце хеш и проверяемые
+        байты результата сверяются с исходным файлом.
         """
         view_len = self.chunks[0].uncomp_off
         if self.data[:view_len] != self._orig[:view_len]:
             raise ValueError('editing the package summary is not supported')
-        payloads = []
+        ranges = mkx_hvs.checked_ranges(self._file) if self._file else []
+        last = max((b for _, b in ranges), default=0)
+        # Сжатые размеры блоков записаны в заголовке чанка: если он лежит до последнего проверяемого байта, длину
+        # сохраняют все блоки чанка, даже лежащие дальше.
+        fixed = {ci for ci in range(len(self.chunks)) if self.chunk_pos(ci) < last}
+        payloads = [list(ch.payloads) for ch in self.chunks]
         untouched = []
-        for ci, ch in enumerate(self.chunks):
-            row, off = [], ch.uncomp_off
-            for bi, ((_, unc), raw) in enumerate(zip(ch.blocks, ch.payloads)):
-                cur = self.data[off:off + unc]
-                if cur != self._orig[off:off + unc]:
-                    raw = mkx_lzo.compress(bytes(cur))
-                else:
-                    untouched.append((ci, bi, off, unc))
-                row.append(raw)
-                off += unc
-            payloads.append(row)
+        for b in self.layout():
+            cur = self.data[b.out:b.out + b.unc]
+            if cur == self._orig[b.out:b.out + b.unc]:
+                if b.chunk not in fixed:
+                    untouched.append(b)
+                continue
+            if b.chunk not in fixed:
+                payloads[b.chunk][b.index] = mkx_lzo.compress(bytes(cur))
+                continue
+            keep = mkx_hvs.clip(ranges, b.pos, b.pos + b.size)
+            try:
+                payloads[b.chunk][b.index] = mkx_lzo.refit(payloads[b.chunk][b.index], cur, keep)
+            except mkx_lzo.FrozenError as e:
+                raise ValueError(f'байты пакета [{b.out + e.start:#x}, {b.out + e.end:#x}) заморожены — {e.reason}: '
+                                 f'игра сверяет их сжатые команды при запуске (mkx_hvs.frozen_ranges), '
+                                 f'правка не даст запустить игру') from None
+            except ValueError as e:
+                raise ValueError(f'блок {b.chunk}:{b.index} (байты пакета [{b.out:#x}, {b.out + b.unc:#x})) '
+                                 f'не пересжать в прежние {b.size} байт, а игра сверяет начало файла при запуске '
+                                 f'(mkx_hvs): {e}') from None
 
         def total():
             return len(self.header) + sum(
                 CHUNK_HDR.size + BLOCK.size * len(row) + sum(map(len, row)) for row in payloads)
 
         if target_size is not None:
-            # Edited texture data rarely compresses as well as the original; LZO1X-999 on
-            # untouched blocks wins back the difference without changing their content.
-            # From the end: the start-up hash check (mkx_hvs) reads the first megabytes of the file.
-            for ci, bi, off, unc in reversed(untouched):
+            # Изменённые текстуры редко жмутся так же хорошо, как оригинал: LZO1X-999 на нетронутых блоках
+            # возвращает разницу, не меняя их содержимого. С конца и только в чанках, от которых не зависит
+            # проверка при запуске (mkx_hvs).
+            for b in reversed(untouched):
                 if total() <= target_size:
                     break
-                better = mkx_lzo.compress(bytes(self.data[off:off + unc]))
-                if len(better) < len(payloads[ci][bi]):
-                    payloads[ci][bi] = better
+                better = mkx_lzo.compress(bytes(self.data[b.out:b.out + b.unc]))
+                if len(better) < len(payloads[b.chunk][b.index]):
+                    payloads[b.chunk][b.index] = better
             if total() > target_size:
                 raise ValueError(f'package needs {total()} bytes, more than the required {target_size}')
 
@@ -177,5 +221,9 @@ class Package:
         out = header + body
         pad_to = target_size if target_size is not None else len(out) + (-len(out) % FILE_ALIGN)
         out += b'\0' * (pad_to - len(out))
+        if self._file and (any(out[a:b] != self._file[a:b] for a, b in ranges)
+                           or mkx_hvs.file_hash(out) != mkx_hvs.file_hash(self._file)):
+            raise ValueError('сохранённый пакет меняет байты, которые игра сверяет при запуске (mkx_hvs): '
+                             'игра не запустится')
         with open(path, 'wb') as f:
             f.write(out)
