@@ -121,9 +121,9 @@
 - **Код должен работать на Python 3.9:** без `match` и `X | Y`. Системный `python3` на Маке — 3.9, им
   запускаются `install_switcher.sh` и `make_dist.sh`. В разных worktree `.venv` собраны и на 3.9, и на 3.12.
   Нужны numpy, Pillow, etcpak, texture2ddecoder, pytest.
-- **`liblzo1x.dylib` пересобирается сам при импорте `mkx_lzo`, если `lzo1x.c` новее.** После checkout в
-  `git status` висит изменённый бинарник: верни его `git checkout -- tremor-mod/liblzo1x.dylib`. Для сборки
-  нужен `lzo` из Homebrew. (`tremor-mod/mkx_lzo.py:11`)
+- **`liblzo1x.dylib` собирается сам при импорте `mkx_lzo`, если его нет или `lzo1x.c` новее, и в git не
+  хранится.** Компилятор пишет в него абсолютный путь, а с ним имя пользователя; до 9.12 такой файл лежал в
+  репозитории. Для сборки нужен `lzo` из Homebrew. (`tremor-mod/mkx_lzo.py:11`)
 - **Константы смещений `mkx_package` и допущение `PRE_MIPS_PAD` в `mkx_texture` сверены на Треморе.** На
   Рейдене (`CHAR_Raiden_B`, `Char_Raiden_B_ScriptAssets`, `TRAIT_Raiden1-3`) чтение, сборка и игра работают
   **[игра]**. На новом герое сначала проверить round-trip: `save` без правок должен дать файл байт в байт.
