@@ -9,6 +9,7 @@ import tempfile
 from PIL import Image
 
 import inject
+import mkx_hvs
 import skinpatch
 
 PREVIEW_SIDE = 1024
@@ -40,6 +41,7 @@ def pack(skin_dir, out_dir, skin_id, title, hero_id, hero_title, preview, previe
                 continue
             if len(res) != len(orig):
                 raise ValueError(f'{file}: skinned package is {len(res)} bytes, the original {len(orig)}')
+            mkx_hvs.check(orig, res, file)
             patch = skinpatch.make_patch(orig, res)
             if skinpatch.apply_patch(orig, patch) != res:
                 raise ValueError(f'{file}: patch does not reproduce the skinned package')

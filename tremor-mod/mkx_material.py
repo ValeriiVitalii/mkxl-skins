@@ -264,3 +264,101 @@ def add_vector_params(pkg, mic, values, template, drop_scalars):
     block = assemble(added, refs + [refs[i % len(refs)] for i in range(slack // 4)])
     assert len(block) == exp.size
     pkg.data[exp.offset:exp.offset + exp.size] = block
+
+
+@dataclass
+class NewParam:
+    """A parameter for add_params: the forms its element can take, best first, and the value to write."""
+    tag: Span     # the template's parameter array, used when the MIC has no such array yet
+    value: bytes  # packed ParameterValue
+    forms: list   # [(element bytes, value offset)]: the whole element, then without its ExpressionGUID
+
+
+def _element_forms(pkg, tag):
+    q, out = tag.value + 4, {}
+    for _ in range(struct.unpack_from('<i', pkg.data, tag.value)[0]):
+        spans, end = _tag_list(pkg, q)
+        by = {e.name: e for e in spans}
+        whole, value = bytes(pkg.data[q:end]), by['ParameterValue'].value
+        forms = [(whole, value - q)]
+        if 'ExpressionGUID' in by:
+            guid = by['ExpressionGUID']
+            cut = guid.end - guid.start if guid.start < value else 0
+            forms.append((whole[:guid.start - q] + whole[guid.end - q:], value - q - cut))
+        out[_name(pkg, by['ParameterName'].value)] = forms
+        q = end
+    return out
+
+
+def template_param(pkg, templates, prop, name, value):
+    """NewParam for name, copied from the first template that has it (same base material, so the GUID matches)."""
+    for t in templates:
+        span = next((s for s in _tag_list(pkg, pkg.export(t).offset)[0] if s.name == prop), None)
+        forms = _element_forms(pkg, span) if span else {}
+        if name in forms:
+            packed = COLOR.pack(*value) if prop == 'VectorParameterValues' else struct.pack('<f', value)
+            return NewParam(span, packed, forms[name])
+    raise KeyError(f'none of {templates} has {prop} {name}')
+
+
+def renamed_param(pkg, param, name):
+    """The same parameter under another name, without ExpressionGUID (that GUID belongs to the original).
+
+    For a parameter no instance in the package overrides: the base material knows it, but there is no element to
+    copy. The name must already be in the package's name table, which cannot grow.
+    """
+    raw, value_at = param.forms[-1]
+    if struct.unpack_from('<i', raw, 0)[0] != pkg.names.index('ParameterName'):
+        raise ValueError('the element does not start with ParameterName')
+    part = bytearray(raw)
+    struct.pack_into('<ii', part, 24, pkg.names.index(name), 0)
+    return NewParam(param.tag, param.value, [(bytes(part), value_at)])
+
+
+def add_params(pkg, mic, params, drop_scalars):
+    """Add the scalar and vector parameters a MIC lacks, keeping the rest, at the same export size.
+
+    params maps a parameter name to its NewParam. Room comes from the scalar overrides in drop_scalars (the caller
+    must know they equal the base material's defaults) and from repeated ReferencedTextures entries. When it is
+    short, the new elements give up their ExpressionGUID from the end: the engine finds parameters by name. The
+    slack is filled with repeated ReferencedTextures entries.
+    """
+    exp = pkg.export(mic)
+    spans, tags_end = _tag_list(pkg, exp.offset)
+    have = {s.name: _param_elements(pkg, s) for s in spans if s.name in ('ScalarParameterValues', 'VectorParameterValues')}
+    clash = [k for k, p in params.items() if k in dict(have.get(p.tag.name, []))]
+    if clash:
+        raise KeyError(f'{mic} already has {clash}: set_vector_param / set_scalar_param change them in place')
+    unknown = [k for k in drop_scalars if k not in dict(have.get('ScalarParameterValues', []))]
+    if unknown:
+        raise KeyError(f'{mic} has no scalar parameters {unknown}')
+    for p in params.values():
+        if p.tag.name not in [s.name for s in spans]:
+            at = next((i for i, s in enumerate(spans) if s.name not in (
+                'ScalarParameterValues', 'TextureParameterValues', 'VectorParameterValues')), len(spans))
+            spans = spans[:at] + [p.tag] + spans[at:]
+    refs = list(dict.fromkeys(get_object_refs(pkg, mic, 'ReferencedTextures')))
+    tail = bytes(pkg.data[tags_end - 8:exp.offset + exp.size])  # None terminator and what follows the tags
+
+    def assemble(choice, refs):
+        arrays = {prop: [raw for k, raw in elements if k not in drop_scalars or prop != 'ScalarParameterValues']
+                  for prop, elements in have.items()}
+        for p, (raw, value_at) in zip(params.values(), choice):
+            part = bytearray(raw)
+            part[value_at:value_at + len(p.value)] = p.value
+            arrays.setdefault(p.tag.name, []).append(bytes(part))
+        arrays['ReferencedTextures'] = [struct.pack('<i', r) for r in refs]
+        return b''.join(_array_tag(pkg, s, arrays[s.name]) if s.name in arrays else bytes(pkg.data[s.start:s.end])
+                        for s in spans) + tail
+
+    items = list(params.values())
+    for slim in range(len(items) + 1):
+        choice = [p.forms[min(len(p.forms) - 1, int(i >= len(items) - slim))] for i, p in enumerate(items)]
+        slack = exp.size - len(assemble(choice, refs))
+        if slack >= 0 and slack % 4 == 0 and (slack == 0 or refs):
+            break
+    else:
+        raise ValueError(f'{mic}: dropping {drop_scalars} leaves no room for {list(params)}')
+    block = assemble(choice, refs + [refs[i % len(refs)] for i in range(slack // 4)])
+    assert len(block) == exp.size
+    pkg.data[exp.offset:exp.offset + exp.size] = block

@@ -78,6 +78,7 @@ class Package:
                 out += unc
             p.chunks.append(Chunk(u_off, u_size, bs, blocks, payloads))
         p._orig = bytes(p.data)
+        p._file = d
         p._parse_names()
         p._parse_objects()
         return p
@@ -123,7 +124,8 @@ class Package:
         """Write the package; with target_size the file is padded to exactly that many bytes.
 
         The game compares every file's size with its table of contents (X64TOC.txt) and refuses
-        to start on a mismatch, so edited packages must keep the original size.
+        to start on a mismatch, so edited packages must keep the original size. It also hashes
+        windows of the first megabytes of the file (mkx_hvs), which must stay as they were.
         """
         view_len = self.chunks[0].uncomp_off
         if self.data[:view_len] != self._orig[:view_len]:
@@ -149,7 +151,8 @@ class Package:
         if target_size is not None:
             # Edited texture data rarely compresses as well as the original; LZO1X-999 on
             # untouched blocks wins back the difference without changing their content.
-            for ci, bi, off, unc in untouched:
+            # From the end: the start-up hash check (mkx_hvs) reads the first megabytes of the file.
+            for ci, bi, off, unc in reversed(untouched):
                 if total() <= target_size:
                     break
                 better = mkx_lzo.compress(bytes(self.data[off:off + unc]))

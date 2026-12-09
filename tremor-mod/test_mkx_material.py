@@ -228,3 +228,92 @@ def test_set_scalar_param_in_place():
     assert len(changed_bytes(p, orig)) <= 4
     with pytest.raises(KeyError):
         mkx_material.set_scalar_param(p, METAL, 'NoSuchScalar', 1.0)
+
+
+RAIDEN = os.path.join(HERE, 'backup', 'CHAR_Raiden_B.xxx')
+LEATHER_B = 'RA_B1_Leather_MIC'
+# Equal to their defaults in every CHAR_Costume_MAT variant of Startup.xxx.
+LEATHER_B_AT_DEFAULT = ['PRIMARY_DetailNormal_Blend', 'PRIMARY_Roughness', 'PRIMARY_Specularity']
+TINT_TEMPLATES = ['RA_B1_Cloth2_AP_MIC', 'RA_B1_Cloth1_AP_MIC']
+
+
+def element_tags(p, mic, prop):
+    for name, typ, pos, size in mkx_material._tags(p, p.export(mic).offset):
+        if name == prop:
+            q, out = pos + 4, {}
+            for _ in range(int.from_bytes(p.data[pos:pos + 4], 'little')):
+                spans, q = mkx_material._tag_list(p, q)
+                out[mkx_material._name(p, spans[0].value)] = [s.name for s in spans]
+            return out
+    return {}
+
+
+def leather_params(p):
+    tint = mkx_material.template_param(p, TINT_TEMPLATES, 'VectorParameterValues', 'PRIMARY_AlbedoTint',
+                                       (0.12, 0.08, 0.05, 1.0))
+    alt = mkx_material.template_param(p, TINT_TEMPLATES, 'VectorParameterValues', 'ALTERNATE_AlbedoTint',
+                                      (0.2, 0.1, 0.3, 1.0))
+    desat = mkx_material.template_param(p, TINT_TEMPLATES, 'ScalarParameterValues', 'PRIMARY_AlbedoTintDesaturate', 1.0)
+    alt_desat = mkx_material.renamed_param(p, desat, 'ALTERNATE_AlbedoTintDesaturate')
+    return {'PRIMARY_AlbedoTint': tint, 'ALTERNATE_AlbedoTint': alt, 'PRIMARY_AlbedoTintDesaturate': desat,
+            'ALTERNATE_AlbedoTintDesaturate': alt_desat}
+
+
+def test_add_params_adds_vectors_and_scalars_to_a_material_without_vectors():
+    p, orig = Package.load(RAIDEN), Package.load(RAIDEN)
+    e = p.export(LEATHER_B)
+    mkx_material.add_params(p, LEATHER_B, leather_params(p), LEATHER_B_AT_DEFAULT)
+    vec = mkx_material.vector_params(p, LEATHER_B)
+    assert vec['PRIMARY_AlbedoTint'] == pytest.approx((0.12, 0.08, 0.05, 1.0))
+    assert vec['ALTERNATE_AlbedoTint'] == pytest.approx((0.2, 0.1, 0.3, 1.0))
+    sca, before = mkx_material.scalar_params(p, LEATHER_B), mkx_material.scalar_params(orig, LEATHER_B)
+    assert sca['PRIMARY_AlbedoTintDesaturate'] == sca['ALTERNATE_AlbedoTintDesaturate'] == 1.0
+    assert {k: v for k, v in sca.items() if 'Desaturate' not in k} == {
+        k: v for k, v in before.items() if k not in LEATHER_B_AT_DEFAULT}
+    assert tag_names(p, LEATHER_B) == ['ScalarParameterValues', 'TextureParameterValues', 'VectorParameterValues',
+                                       'Parent', 'ReferencedTextures']
+    assert param_elements(p, LEATHER_B, 'TextureParameterValues') == param_elements(orig, LEATHER_B, 'TextureParameterValues')
+    assert mkx_material.get_object_refs(p, LEATHER_B, 'Parent') == mkx_material.get_object_refs(orig, LEATHER_B, 'Parent')
+    assert set(mkx_material.get_object_refs(p, LEATHER_B, 'ReferencedTextures')) == set(
+        mkx_material.get_object_refs(orig, LEATHER_B, 'ReferencedTextures'))
+    assert mkx_material._tag_list(p, e.offset)[1] == e.offset + e.size
+    diff = changed_bytes(p, orig)
+    assert diff and e.offset <= diff[0] and diff[-1] < e.offset + e.size
+
+
+def test_add_params_keeps_guids_while_there_is_room_and_drops_them_from_the_end():
+    p = Package.load(RAIDEN)
+    params = leather_params(p)
+    # 348 bytes from three scalars: the array header and four elements fit only without their GUIDs.
+    mkx_material.add_params(p, LEATHER_B, params, LEATHER_B_AT_DEFAULT)
+    assert all(len(t) == 2 for t in element_tags(p, LEATHER_B, 'VectorParameterValues').values())
+    q = Package.load(RAIDEN)
+    tint = leather_params(q)['PRIMARY_AlbedoTint']
+    mkx_material.add_params(q, 'RA_B1_Cloth1_AP_MIC', {'PRIMARY_AlbedoTint': tint},
+                            ['ALTERNATE_Roughness', 'ALTERNATE_DetailNormal_Tiling'])
+    assert element_tags(q, 'RA_B1_Cloth1_AP_MIC', 'VectorParameterValues')['PRIMARY_AlbedoTint'] == [
+        'ParameterName', 'ParameterValue', 'ExpressionGUID']
+
+
+def test_renamed_param_has_the_new_name_and_no_guid():
+    p = Package.load(RAIDEN)
+    desat = mkx_material.template_param(p, TINT_TEMPLATES, 'ScalarParameterValues', 'PRIMARY_AlbedoTintDesaturate', 0.5)
+    alt = mkx_material.renamed_param(p, desat, 'ALTERNATE_AlbedoTintDesaturate')
+    raw, at = alt.forms[0]
+    assert len(alt.forms) == 1 and raw == desat.forms[1][0][:24] + raw[24:32] + desat.forms[1][0][32:]
+    assert mkx_material._name(type('P', (), {'names': p.names, 'data': raw})(), 24) == 'ALTERNATE_AlbedoTintDesaturate'
+    with pytest.raises(ValueError):
+        mkx_material.renamed_param(p, mkx_material.NewParam(desat.tag, desat.value, [(b'\0' * 68, 52)]), 'X')
+
+
+def test_add_params_reject_what_cannot_be_added():
+    p = Package.load(RAIDEN)
+    params = leather_params(p)
+    with pytest.raises(KeyError):  # already there: set_vector_param changes it in place
+        mkx_material.add_params(p, 'RA_B1_Cloth2_AP_MIC', {'PRIMARY_AlbedoTint': params['PRIMARY_AlbedoTint']}, [])
+    with pytest.raises(KeyError):
+        mkx_material.add_params(p, LEATHER_B, params, ['NoSuchScalar'])
+    with pytest.raises(KeyError):
+        mkx_material.template_param(p, TINT_TEMPLATES, 'VectorParameterValues', 'NoSuchColor', (1, 1, 1, 1))
+    with pytest.raises(ValueError):  # no room: nothing dropped
+        mkx_material.add_params(p, LEATHER_B, params, [])

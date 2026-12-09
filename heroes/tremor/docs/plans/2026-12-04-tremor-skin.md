@@ -9,7 +9,7 @@
 
 **Tech Stack:** Python 3 (stdlib + numpy, Pillow для PNG/BC7-декода, BC7-энкодер — выбрать при задаче 3), pytest.
 
-**Spec:** `docs/2026-12-04-tremor-skin-design.md`
+**Spec:** `heroes/tremor/docs/2026-12-04-tremor-skin-design.md`
 
 ## Global Constraints
 - Оригинал `Asset/CHAR_Tremor_A.xxx` и `.tfc` копируются в `tremor-mod/backup/` до любой записи в папку игры.

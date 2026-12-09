@@ -1,0 +1,182 @@
+{
+  "red_1_blood": {
+    "title": "1. Кровавый гром",
+    "lightning": "#ff1a0a",
+    "shared": {
+      "hood": "#2a2a2c",
+      "band": "#8c1010",
+      "piping": "#c01818",
+      "hat": "#5a4a36"
+    },
+    "main": {
+      "kimono": "#2c2c2e",
+      "wraps": "#a01212"
+    },
+    "option": {
+      "kimono": "#cfc6b4",
+      "wraps": "#262628"
+    }
+  },
+  "red_2_white": {
+    "title": "2. Белое и алое",
+    "lightning": "#ff2010",
+    "shared": {
+      "hood": "#202022",
+      "band": "#9a1212",
+      "piping": "#1c1c1e",
+      "hat": "#b49a64"
+    },
+    "main": {
+      "kimono": "#e2e0dc",
+      "wraps": "#9c1414"
+    },
+    "option": {
+      "kimono": "#8e1212",
+      "wraps": "#d8d6d0"
+    }
+  },
+  "red_3_ash": {
+    "title": "3. Пепел и кровь",
+    "lightning": "#ff2a12",
+    "shared": {
+      "hood": "#1e1e20",
+      "band": "#1a1a1c",
+      "piping": "#8a1010",
+      "hat": "#4a3e30"
+    },
+    "main": {
+      "kimono": "#7c7c7a",
+      "wraps": "#6e0c0c"
+    },
+    "option": {
+      "kimono": "#38383a",
+      "wraps": "#c8bea8"
+    }
+  },
+  "red_4_crimson": {
+    "title": "4. Багровый монах",
+    "lightning": "#ff1408",
+    "shared": {
+      "hood": "#1c1a1a",
+      "band": "#161616",
+      "piping": "#b08a3c",
+      "hat": "#2e2620"
+    },
+    "main": {
+      "kimono": "#6a1418",
+      "wraps": "#1e1e20"
+    },
+    "option": {
+      "kimono": "#262628",
+      "wraps": "#6a1418"
+    }
+  },
+  "other_1_gold": {
+    "title": "1. Золотой гром",
+    "lightning": "#ffc21a",
+    "shared": {
+      "hood": "#1c1e26",
+      "band": "#16182a",
+      "piping": "#c8a040",
+      "hat": "#b49a64"
+    },
+    "main": {
+      "kimono": "#222a4a",
+      "wraps": "#b88c2a"
+    },
+    "option": {
+      "kimono": "#e0ddd4",
+      "wraps": "#222a4a"
+    }
+  },
+  "other_2_jade": {
+    "title": "2. Нефритовый шторм",
+    "lightning": "#20ff70",
+    "shared": {
+      "hood": "#1a1e1c",
+      "band": "#141816",
+      "piping": "#2e8a58",
+      "hat": "#8a8458"
+    },
+    "main": {
+      "kimono": "#24382e",
+      "wraps": "#2e8a5a"
+    },
+    "option": {
+      "kimono": "#d0cab8",
+      "wraps": "#24382e"
+    }
+  },
+  "other_3_violet": {
+    "title": "3. Лиловая буря",
+    "lightning": "#c020ff",
+    "shared": {
+      "hood": "#1c1a20",
+      "band": "#3c1458",
+      "piping": "#8a40c0",
+      "hat": "#3a3040"
+    },
+    "main": {
+      "kimono": "#2a2830",
+      "wraps": "#5a1e88"
+    },
+    "option": {
+      "kimono": "#8a8890",
+      "wraps": "#3c1458"
+    }
+  },
+  "other_4_white": {
+    "title": "4. Белая гроза",
+    "lightning": "#e8f0ff",
+    "shared": {
+      "hood": "#1e2024",
+      "band": "#16181c",
+      "piping": "#c8ccd4",
+      "hat": "#8c8c88"
+    },
+    "main": {
+      "kimono": "#4c5260",
+      "wraps": "#dcdcdc"
+    },
+    "option": {
+      "kimono": "#222326",
+      "wraps": "#dcdcdc"
+    }
+  },
+  "final_1_red": {
+    "title": "Скин 1: Багровый монах, Option из «Пепла и крови»",
+    "lightning": "#ff1408",
+    "shared": {
+      "hood": "#1c1a1a",
+      "band": "#161616",
+      "piping": "#b08a3c",
+      "hat": "#2e2620"
+    },
+    "main": {
+      "kimono": "#6a1418",
+      "wraps": "#1e1e20"
+    },
+    "option": {
+      "kimono": "#38383a",
+      "wraps": "#c8bea8"
+    }
+  },
+  "final_2_violet": {
+    "title": "Скин 2: Лиловая буря",
+    "lightning": "#c020ff",
+    "shared": {
+      "hood": "#1c1a20",
+      "band": "#3c1458",
+      "piping": "#8a40c0",
+      "hat": "#3a3040"
+    },
+    "main": {
+      "kimono": "#2a2830",
+      "wraps": "#5a1e88"
+    },
+    "option": {
+      "kimono": "#8a8890",
+      "wraps": "#3c1458"
+    }
+  }
+}

@@ -42,7 +42,9 @@ def _vector_tables(pkg, pos, prop=''):
             yield from _vector_tables(pkg, vpos, name)
 
 
-def color_tables(pkg, system):
+def color_tables(pkg, system, lights=False, start=0):
+    """Color tables of the system. lights adds ParticleModuleFXLight.LightColor (the light the effect casts);
+    tables before start are skipped."""
     found = [e for e in pkg.exports if e.name == system and e.class_name == 'ParticleSystem']
     if len(found) != 1:
         raise KeyError(f'{system}: found {len(found)} particle systems')
@@ -50,9 +52,12 @@ def color_tables(pkg, system):
     for emitter in _objects(pkg, found[0], 'Emitters'):
         for lod in _objects(pkg, emitter, 'LODLevels'):
             for module in _objects(pkg, lod, 'Modules'):
-                if 'Color' not in module.class_name:
+                light = lights and module.class_name == 'ParticleModuleFXLight'
+                if 'Color' not in module.class_name and not light:
                     continue
                 for prop, offset, count in _vector_tables(pkg, module.offset):
+                    if offset < start or (light and prop != 'LightColor'):
+                        continue
                     if count >= 5 and (count - 2) % 3 == 0:
                         tables[offset] = ColorTable(module.name, module.class_name, prop, offset, count)
     return list(tables.values())
@@ -75,10 +80,10 @@ def retint(rgb, hue_range, min_sat, tint, floor):
     return tuple(base + (peak - base) * t / top for t in tint)
 
 
-def recolor_system(pkg, system, fn):
+def recolor_system(pkg, system, fn, lights=False, start=0):
     """Apply fn(rgb) -> rgb | None to every color sample of the system; returns how many changed."""
     changed = 0
-    for t in color_tables(pkg, system):
+    for t in color_tables(pkg, system, lights, start):
         vals = list(struct.unpack_from(f'<{t.count}f', pkg.data, t.offset))
         hit = False
         for i in range(2, t.count, 3):
