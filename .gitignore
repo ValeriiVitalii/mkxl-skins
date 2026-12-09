@@ -3,17 +3,17 @@
 *.xxx
 *.tfc
 *.patch
-tremor-mod/backup/
-tremor-mod/test-images/
-tremor-mod/out/
-tremor-mod/dist/
-tremor-mod/research/real-skin/build/
-tremor-mod/research/raiden-gear/build/
-tremor-mod/switcher/build/
+tools/backup/
+tools/test-images/
+tools/out/
+tools/dist/
+tools/switcher/build/
+# Сборки исследований героев.
+heroes/*/research/*/build/
 # Собирается сам при импорте mkx_lzo; компилятор пишет в него абсолютный путь с именем пользователя.
-tremor-mod/liblzo1x.dylib
+tools/liblzo1x.dylib
 # Полноразмерные текстуры Тремора (карта нормалей — 25 МБ): их пишут paint_*.py из текстур игры.
-tremor-mod/skins/**/Tremor_A1_*.png
+heroes/tremor/skins/**/Tremor_A1_*.png
 
 .venv/
 __pycache__/
