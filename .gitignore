@@ -8,6 +8,7 @@ tremor-mod/test-images/
 tremor-mod/out/
 tremor-mod/dist/
 tremor-mod/research/real-skin/build/
+tremor-mod/research/raiden-gear/build/
 tremor-mod/switcher/build/
 # Собирается сам при импорте mkx_lzo; компилятор пишет в него абсолютный путь с именем пользователя.
 tremor-mod/liblzo1x.dylib
