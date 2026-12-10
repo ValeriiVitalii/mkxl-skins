@@ -1,6 +1,8 @@
 import struct
 from dataclasses import dataclass
 
+from mkx_package import IMPORT_COUNT_OFF
+
 COLOR = struct.Struct('<4f')
 
 
@@ -123,6 +125,52 @@ def set_object_ref(pkg, obj, prop, target, index=0):
     if not 0 <= index < len(slots):
         raise IndexError(f'{obj}.{prop} has {len(slots)} entries, no [{index}]')
     struct.pack_into('<i', pkg.data, slots[index], object_ref(pkg, target))
+
+
+def import_ref(pkg, path):
+    """The value a property stores to point at an import: minus its 1-based index in the import table.
+
+    path is the full dotted path, outermost first: MaterialLibraries.CHAR_MaterialLibrary.Textures.CHAR_Grey.
+    The outer packages may be exports (CHAR_Tremor_A exports a Package MaterialLibraries).
+    """
+    count = struct.unpack_from('<I', pkg.data, IMPORT_COUNT_OFF)[0]
+    found = [-i for i in range(1, count + 1) if pkg.object_path(-i) == path]
+    if len(found) != 1:
+        raise KeyError(f'{path}: found {len(found)} imports')
+    return found[0]
+
+
+def retarget_texture(pkg, old, new):
+    """Point every material that uses texture old at texture new, in place (refs as object_ref / import_ref give).
+
+    A compiled Material binds its samplers from the FMaterialUniformExpressionTexture entries in its tail (sampler
+    PixelTexture2D_N is the N-th of them), so a texture the shader adds without any tint is recoloured only by
+    swapping it. ReferencedTextures of materials and instances follow. Returns (tail entries, ReferencedTextures
+    entries) changed.
+    """
+    key = struct.pack('<iii', pkg.names.index('FMaterialUniformExpressionTexture'), 0, old)
+    tails = refs = 0
+    for exp in pkg.exports:
+        if exp.class_name not in ('Material', 'MaterialInstanceConstant', 'MaterialInstanceTimeVarying'):
+            continue
+        spans, tags_end = _tag_list(pkg, exp.offset)
+        for s in spans:
+            if s.name != 'ReferencedTextures':
+                continue
+            n = struct.unpack_from('<i', pkg.data, s.value)[0]
+            if s.size != 4 + 4 * n:
+                raise ValueError(f'{exp.name}.ReferencedTextures is not an object array')
+            for pos in range(s.value + 4, s.end, 4):
+                if struct.unpack_from('<i', pkg.data, pos)[0] == old:
+                    struct.pack_into('<i', pkg.data, pos, new)
+                    refs += 1
+        end = exp.offset + exp.size
+        at = pkg.data.find(key, tags_end, end) if exp.class_name == 'Material' else -1
+        while at >= 0:
+            struct.pack_into('<i', pkg.data, at + 8, new)
+            tails += 1
+            at = pkg.data.find(key, at + len(key), end)
+    return tails, refs
 
 
 def _vector_elements(pkg, mic):
@@ -362,3 +410,47 @@ def add_params(pkg, mic, params, drop_scalars):
     block = assemble(choice, refs + [refs[i % len(refs)] for i in range(slack // 4)])
     assert len(block) == exp.size
     pkg.data[exp.offset:exp.offset + exp.size] = block
+
+
+@dataclass
+class UniformExpression:
+    offset: int     # в pkg.data, начало записи (FName класса)
+    kind: str       # FMaterialUniformExpression без приставки: VectorParameter, Constant, Time, ...
+    param: str      # имя параметра у *Parameter, иначе ''
+    value: tuple    # значение по умолчанию у параметров и константы; у Texture — (ссылка на объект, ...)
+
+
+def uniform_expressions(pkg, exp):
+    """Выражения из хвоста скомпилированного материала (за тегами) по порядку записи.
+
+    Из них шейдер получает константы: векторы в cb0 подряд с какого-то регистра, за ними скаляры по четыре в
+    регистр. Вложенные выражения (Time и Constant внутри FoldedMath, Periodic, AppendVector) своих регистров не
+    занимают, так что номер регистра надо сверять с кодом шейдера (docs/effect-search.md). Записи ищутся по FName
+    класса с номером 0: это разбор по образцу, а не полный формат.
+    """
+    data = pkg.data
+    kinds = {i: n[len('FMaterialUniformExpression'):] for i, n in enumerate(pkg.names)
+             if n.startswith('FMaterialUniformExpression')}
+    start, end = _tag_list(pkg, exp.offset)[1], exp.offset + exp.size
+    out, p = [], start
+    while p < end - 8:
+        index, number = struct.unpack_from('<ii', data, p)
+        kind = kinds.get(index) if number == 0 else None
+        if kind is None:
+            p += 1
+            continue
+        param, value = '', ()
+        if kind in ('VectorParameter', 'ScalarParameter', 'TextureParameter'):
+            name = struct.unpack_from('<i', data, p + 8)[0]
+            param = pkg.names[name] if 0 <= name < len(pkg.names) else '?'
+            if kind == 'VectorParameter':
+                value = COLOR.unpack_from(data, p + 16)
+            elif kind == 'ScalarParameter':
+                value = struct.unpack_from('<f', data, p + 16)
+        elif kind == 'Constant':
+            value = COLOR.unpack_from(data, p + 8)
+        elif kind in ('Texture', 'FlipBookTextureParameter'):
+            value = struct.unpack_from('<ii', data, p + 8)
+        out.append(UniformExpression(p, kind, param, value))
+        p += 8
+    return out

@@ -115,6 +115,25 @@ class Package:
             return 'Class'
 
         self.exports = [Export(self._fname(e[3], e[4]), obj_name(e[0]), e[14], e[13]) for e in raw]
+        self._imports, self._export_entries = imports, raw
+
+    def object_path(self, index):
+        """Полный путь объекта через точку, от внешнего пакета: index > 0 — экспорт (с 1), < 0 — импорт.
+
+        Путь — это имя объекта в игре, а не файл, где он лежит: собранный пакет несёт копии чужих объектов под их
+        путями (в CHAR_Raiden_B лежит Characters.CHAR.Raiden.CHAR_Raiden_A.BaseMaterials_*).
+        """
+        parts = []
+        while index:
+            if index < 0:
+                entry = self._imports[-index - 1]
+                parts.append(self._fname(entry[5], entry[6]))
+                index = entry[4]
+            else:
+                entry = self._export_entries[index - 1]
+                parts.append(self._fname(entry[3], entry[4]))
+                index = entry[2]
+        return '.'.join(reversed(parts))
 
     def export(self, name):
         found = [e for e in self.exports if e.name == name]

@@ -7,7 +7,13 @@ final_2_violet): каждый цвет — то, как освещённая ч�
 
 Что красится:
 - CHAR_Raiden_B: оттенки кимоно, обмоток, пояса с воротом, капюшона (основная окраска и Option), свечение
-  глаз; кромка вспышек тела FX_EdgeColor — только с --edge. Шляпа остаётся соломенной (см. Skin.hat);
+  глаз; кромка вспышек тела FX_EdgeColor — только с --edge, лёд в полосе по телу Вытеснителя — только с
+  --grey-ice (серая текстура) или --red-ice (код шейдеров).
+  Шляпа остаётся соломенной (см. Skin.hat);
+- CHAR_Raiden_A, _C, _I — только с --edge, --grey-ice или --red-ice: та же кромка и тот же лёд. Наборы вспышек
+  тела — объекты CHAR_Raiden_A, их копии лежат во всех костюмах, и игра берёт не копию из B: 10.12 правка только
+  в B в игре не была видна, правка всех копий перекрасила призрак телепорта и полосу (docs/skin-pitfalls.md).
+  Пока пункт стоит, вспышки такие у Рейдена в любом костюме;
 - Char_Raiden_B_ScriptAssets: частицы молний и их свет, цветные текстуры молний, свечение шляпы третьей вариации;
   свет сцен рентгена (LightColor у MwyActorFactoryFXLight и MwyActorFactoryPointLightMovable) — только с
   --scene-lights;
@@ -21,11 +27,12 @@ final_2_violet): каждый цвет — то, как освещённая ч�
 которая их задевает, пропускается и попадает в отчёт. Итог сверяет mkx_hvs.check.
 
 Запуск из корня репозитория (оригиналы пакетов — в tools/backup/):
-    .venv/bin/python heroes/raiden/paint_raiden_tournament.py tools/out [--skin crimson] [--edge] [--scene-lights]
-        [--id-prefix ...]
+    .venv/bin/python heroes/raiden/paint_raiden_tournament.py tools/out [--skin crimson] [--edge]
+        [--grey-ice | --red-ice] [--scene-lights] [--id-prefix ...]
 """
 import argparse
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -41,9 +48,11 @@ TOOLS = os.path.abspath(os.path.join(HERE, '..', '..', 'tools'))
 sys.path.insert(0, TOOLS)
 
 import make_preview  # noqa: E402
+import mkx_dxbc  # noqa: E402
 import mkx_hvs  # noqa: E402
 import mkx_material as mm  # noqa: E402
 import mkx_particles  # noqa: E402
+import mkx_shadermap  # noqa: E402
 import mkx_texture  # noqa: E402
 import skinpatch  # noqa: E402
 from mkx_package import Package  # noqa: E402
@@ -74,12 +83,17 @@ class Skin:
     hat: str
     hood: str     # капюшон: по нему подобран оттенок RA_B1_Leather_MIC
     concept: str  # вариант в palette.json, из которого временное превью
-    # Кромка вспышек тела FX_EdgeColor живёт в хвостах скомпилированных материалов. Холодный старт с ней прошёл
-    # (9.12); по умолчанию выключена, пока пункты с кромкой тестовые.
+    # Кромка вспышек тела FX_EdgeColor живёт в хвостах скомпилированных материалов, в игре видна только вместе с
+    # копиями в CHAR_Raiden_A, _C, _I (10.12). По умолчанию выключена, пока пункты с кромкой тестовые.
     edge: bool = False
     # Свет сцен рентгена (SCENE_LIGHTS). Порядок байт FColor выведен из пакета, в игре не проверен; по умолчанию
     # выключен.
     scene_lights: bool = False
+    # Лёд в полосе по телу Вытеснителя (ICE) заменить серой текстурой; в игре не проверено, по умолчанию выключено.
+    grey_ice: bool = False
+    # Лёд красить кодом шейдеров (redden_ice) в цвет кромки; нужен edge. 10.12 вместе с копиями полоса в игре
+    # стала красной.
+    red_ice: bool = False
     # MIC -> поправка оттенка по каналам по кадру из игры, где модель промахнулась.
     gain: dict = dataclasses.field(default_factory=dict)
 
@@ -104,6 +118,36 @@ COSTUME_DEFAULTS = {'PRIMARY_DetailNormal_Blend': 1.0, 'PRIMARY_Roughness': 0.55
 TINT_TEMPLATES = ['RA_B1_Cloth2_AP_MIC', 'RA_B1_Cloth1_AP_MIC']
 
 EDGE_OLD = (0.75, 1.25, 1.5, 0.0)
+# Пакеты других костюмов с копиями наборов вспышек тела (см. начало файла).
+COPIES = ('CHAR_Raiden_A', 'CHAR_Raiden_C', 'CHAR_Raiden_I')
+# Призрак телепорта Вытеснителя — набор BaseMaterials_LightningPhase: FX_EdgeColor × маска молнии × LightningValue,
+# его красит одна кромка. Полоса, которая пробегает по телу, — BaseMaterials_TraitWipe: к ней прибавлена общая голубая
+# текстура льда без оттенка, в шейдере (лёд + альбедо + френель) × альфа льда × маска полосы. Красной текстуры
+# среди импортов нет; --grey-ice меняет лёд на серую CHAR_Grey, --red-ice умножает его на кромку кодом шейдера.
+ICE = ('MaterialLibraries.CHAR_MaterialLibrary.EffectTextures.CHAR_Frozen_Diff',
+       'MaterialLibraries.CHAR_MaterialLibrary.Textures.CHAR_Grey')
+TRAIT_WIPE = 'BaseMaterials_TraitWipe'
+# Шейдеры набора берут лёд с тайлингом 6: координаты выборки — компоненты, которые mul с непосредственным операндом
+# умножил на 6 (l(6,6,0,0), l(0,0,6,6), l(10,10,6,6), l(25,25,6,6), l(0,6,6,0)). Шейдеры берутся по карте шейдеров
+# восьми материалов набора у B (Costume, EyesMouth, GlowPanner, Skin, Metal, MetalGlow, волосы): поиск по образцу
+# 10.12 нашёл 8 из 28. В копиях те же карты под теми же GUID; у A в наборе есть девятый материал, его не трогаем.
+SIX = struct.unpack('<I', struct.pack('<f', 6.0))[0]
+ICE_SHADER_COUNT = 28
+POW_BAND = struct.unpack('<I', struct.pack('<f', 500.0))
+OP_ADD, OP_MUL, OP_EXP, OP_SAMPLE = 0x00, 0x38, 0x19, 0x45
+# Управление потоком в DXBC структурное, без смещений: вставка инструкций его не ломает. Значение регистра в точке
+# выборки — последняя запись в него по порядку инструкций, если сама точка вне блоков, а законченные блоки между
+# (циклы по источникам света) просматриваются насквозь. Поэтому тайлинг, выборка и альфа льда должны быть на нулевой
+# глубине, а между ними — без ret, retc, call, callc, label.
+OPENS, CLOSES = {0x1F, 0x30, 0x4C}, {0x15, 0x16, 0x17}  # if, loop, switch / endif, endloop, endswitch
+EXITS = {0x09, 0x0A, 0x2C, 0x3E, 0x3F}
+TWO_DESTS = {0x26, 0x4D, 0x4E, 0x51}  # imul, sincos, udiv, umul
+
+
+def _is_declaration(op):
+    return op == mkx_dxbc.OPCODE_CUSTOMDATA or 0x58 <= op <= 0x6A or 0x93 <= op <= 0xA6
+
+
 EYES = ('RA_B_EyesMouth_MIC', 'RA_B_EyeFilm_MIC', 'RA_B_Xray_GN_Eyeball_MIC')
 HAT_GLOW = ('Raiden_A_Hat_Trait3_MIC', 'GLOW_Color')
 TEXTURES = ['FX_Electricity_ArcBolt_1_Diff', 'FX_Electricity_Growbolt_1_DiffA', 'FX_Electricity_Growbolt_2_DiffA',
@@ -234,8 +278,9 @@ def edge_color(skin):
 
 
 def patch_edge_color(pkg, value):
-    """FX_EdgeColor: значение по умолчанию в хвостах материалов и в выражениях-параметрах. Это не код шейдера:
-    MITV его не задают, а правка хвоста перекрасила вспышки в игре (пробный скин raiden-colors-test-fx)."""
+    """FX_EdgeColor: значение по умолчанию в хвостах материалов и в выражениях-параметрах. Это не код шейдера, и
+    MITV его не задают. В игре правка видна, только если она есть и в копиях (COPIES): 10.12 кромка одного B
+    оставила призрак телепорта бело-голубым."""
     names = {n: i for i, n in enumerate(pkg.names)}
     key = struct.pack('<iiii', names['FMaterialUniformExpressionVectorParameter'], 0, names['FX_EdgeColor'], 0)
     old = struct.pack('<4f', *EDGE_OLD)
@@ -261,17 +306,50 @@ def patch_edge_color(pkg, value):
     return tails, exprs
 
 
+def touches_effects(skin):
+    return skin.edge or skin.grey_ice or skin.red_ice
+
+
+def paint_effects(pkg, skin):
+    """Кромка и лёд наборов вспышек тела — в B и во всех копиях (COPIES) одинаково. Замороженные шейдеры льда
+    пропускаются и попадают в отчёт; в B их нет, paint_char это проверяет."""
+    report, frozen = [], []
+    if skin.edge:
+        tails, exprs = patch_edge_color(pkg, edge_color(skin))
+        report.append(f'FX_EdgeColor {edge_color(skin)}: хвостов {tails}, выражений {exprs}')
+    else:
+        report.append('FX_EdgeColor не тронут: кромка вспышек останется голубой')
+    if skin.grey_ice and skin.red_ice:
+        raise ValueError(f'{skin.id}: лёд либо серый, либо красный')
+    if skin.grey_ice:
+        tails, refs = mm.retarget_texture(pkg, *(mm.import_ref(pkg, path) for path in ICE))
+        report.append(f'лёд полосы CHAR_Frozen_Diff -> CHAR_Grey: хвостов {tails}, ReferencedTextures {refs}')
+    if skin.red_ice:
+        if not skin.edge:
+            raise ValueError(f'{skin.id}: красный лёд берёт цвет у FX_EdgeColor, без edge он будет голубым')
+        shaders, frozen = redden_ice(pkg)
+        report.append(f'лёд полосы × FX_EdgeColor в коде {len(shaders)} шейдеров: '
+                      + ', '.join(f'{cache}@{offset:#x} cb0[{edge}]' for cache, offset, edge in shaders))
+        if frozen:
+            report.append('шейдеры льда с замороженными байтами, лёд в них голубой: '
+                          + ', '.join(f'{cache}@{offset:#x}' for cache, offset in frozen))
+    return report, frozen
+
+
+def paint_copy(pkg, skin):
+    return paint_effects(pkg, skin)[0]
+
+
 def paint_char(pkg, skin):
     report = []
     for mic, values in costume_plan(skin).items():
         added = set_params(pkg, mic, values)
         report.append(f'{mic}: ' + ', '.join(f'{k}={v}' for k, v in values.items())
                       + (f' (добавлены {", ".join(added)})' if added else ''))
-    if skin.edge:
-        tails, exprs = patch_edge_color(pkg, edge_color(skin))
-        report.append(f'FX_EdgeColor {edge_color(skin)}: хвостов {tails}, выражений {exprs}')
-    else:
-        report.append('FX_EdgeColor не тронут: кромка вспышек останется голубой')
+    effects, frozen = paint_effects(pkg, skin)
+    if frozen:
+        raise ValueError(f'шейдеры льда задевают замороженные байты: {frozen}')
+    report += effects
     light = lightning_rgb(skin)
     for exp in pkg.exports:
         slot = vector_slots(pkg, exp).get('EmissiveColor') if exp.name in EYES else None
@@ -282,6 +360,143 @@ def paint_char(pkg, skin):
         mm.COLOR.pack_into(pkg.data, slot, *(c * peak for c in light), old[3])
         report.append(f'{exp.name}.EmissiveColor: {tuple(round(x, 2) for x in old)} -> цвет молний той же силы')
     return report
+
+
+def _cb_operand(lanes, index):
+    """cb0[index] со swizzle, который раскладывает .xyz по записываемым компонентам: для .yzw — .xxyz."""
+    swizzle = [0] * 4
+    for i, lane in enumerate(lanes):
+        swizzle[lane] = i
+    bits = sum(c << (2 * lane) for lane, c in enumerate(swizzle))
+    return [2 | 1 << 2 | bits << 4 | 8 << 12 | 2 << 20, 0, index]
+
+
+def _dests(w):
+    ops = mkx_dxbc.operands(w)
+    return [o for o in ops[:2 if w[0] & 0x7ff in TWO_DESTS else 1] if o.comps == 4 and o.mode == 0]
+
+
+def _writes(w, reg, lanes):
+    return any(d.type == 0 and d.index == reg and any(d.select >> c & 1 for c in lanes) for d in _dests(w))
+
+
+def _ice_samples(ins):
+    """(тайлинг, выборка) — индексы выборок, чьи координаты (первые две компоненты swizzle) пришли из умножения
+    на 6, и этого умножения."""
+    found = []
+    for k, w in enumerate(ins):
+        if w[0] & 0x7ff != OP_SAMPLE:
+            continue
+        uv = mkx_dxbc.operands(w)[1]
+        if uv.type != 0 or uv.mode != 1:
+            continue
+        lanes = [uv.select & 3, uv.select >> 2 & 3]
+        for j in range(k - 1, -1, -1):
+            if _is_declaration(ins[j][0] & 0x7ff):
+                break
+            if _writes(ins[j], uv.index, lanes):
+                if ins[j][0] & 0x7ff == OP_MUL and any(
+                        op.type == 4 and op.comps == 4 and all(op.values[c] == SIX for c in lanes)
+                        for op in mkx_dxbc.operands(ins[j])[1:]):
+                    found.append((j, k))
+                break
+    return found
+
+
+def _edge_index(ins):
+    """FX_EdgeColor: cb0[s + 2] за FX_EffectStart и FX_EffectPanner (add rW.w, cb0[s].z, cb0[s + 1].z); сверяется с
+    полосой кромки (степень 500, exp, умножение на cb0)."""
+    starts = set()
+    for w in ins:
+        if w[0] & 0x7ff == OP_ADD:
+            ops = mkx_dxbc.operands(w)
+            cbs = [op for op in ops[1:] if op.type == 8 and op.mode == 2 and op.select == 2]
+            if len(cbs) == 2 and cbs[1].index[1] == cbs[0].index[1] + 1:
+                starts.add(cbs[0].index[1] + 2)
+    bands = set()
+    for k in range(len(ins) - 2):
+        if ins[k][0] & 0x7ff == OP_MUL and any(op.values == POW_BAND for op in mkx_dxbc.operands(ins[k])) \
+                and ins[k + 1][0] & 0x7ff == OP_EXP and ins[k + 2][0] & 0x7ff == OP_MUL:
+            bands.update(op.index[1] for op in mkx_dxbc.operands(ins[k + 2]) if op.type == 8)
+    if len(starts) != 1 or starts != bands:
+        raise ValueError(f'кромка по старту полосы {sorted(starts)}, по степени 500 {sorted(bands)}')
+    return starts.pop()
+
+
+def _redden_ice_program(ins):
+    """Вставка `mul rA.mask, rA, cb0[кромка]` сразу за умножением льда на его альфу. Возвращает индекс кромки."""
+    samples = _ice_samples(ins)
+    if len(samples) != 1:
+        raise ValueError(f'выборок с тайлингом 6: {len(samples)}, ожидалась одна')
+    tiling, sample = samples[0]
+    ice = mkx_dxbc.operands(ins[sample])[0]
+    alpha = None
+    for k in range(sample + 1, len(ins)):
+        if ins[k][0] & 0x7ff == OP_MUL:
+            ops = mkx_dxbc.operands(ins[k])
+            if ops[1].type == 0 and ops[1].index == ice.index and ops[1].mode == 1 and ops[1].select == 0xff \
+                    and ops[2].type == 0 and ops[2].index == ops[0].index:
+                alpha = k
+                break
+        if _writes(ins[k], ice.index, [3]):
+            raise ValueError('альфу льда перезаписали раньше, чем на неё умножили')
+    if alpha is None:
+        raise ValueError('нет умножения на альфу льда')
+    depth, depths = 0, []
+    for w in ins:
+        depth -= w[0] & 0x7ff in CLOSES
+        depths.append(depth)
+        depth += w[0] & 0x7ff in OPENS
+    if depths[tiling] or depths[sample] or depths[alpha] \
+            or any(w[0] & 0x7ff in EXITS for w in ins[tiling:alpha + 1]):
+        raise ValueError('тайлинг, выборка или альфа льда внутри блока, или между ними выход из шейдера')
+    edge = _edge_index(ins)
+    ops = mkx_dxbc.operands(ins[alpha])
+    dest, src = ins[alpha][ops[0].start:ops[0].end], ins[alpha][ops[2].start:ops[2].end]
+    lanes = [c for c in range(4) if ops[0].select >> c & 1]
+    new = [OP_MUL] + dest + src + _cb_operand(lanes, edge)
+    new[0] |= len(new) << 24
+    ins.insert(alpha + 1, new)
+    saved = mkx_dxbc.compact_immediates(ins, len(new))
+    if saved < len(new):
+        raise ValueError(f'места под вставку {saved} слов из {len(new)}')
+    ins[alpha + 2:alpha + 2] = [[1 << 24 | mkx_dxbc.OPCODE_NOP]] * (saved - len(new))
+    return edge
+
+
+@functools.lru_cache(maxsize=None)
+def trait_wipe_guids():
+    """GUID карт шейдеров восьми материалов BaseMaterials_TraitWipe у B: они же ключи их копий в других костюмах."""
+    pkg = Package.load(os.path.join(BACKUP, 'CHAR_Raiden_B.xxx'))
+    return frozenset(mkx_shadermap.set_guids(pkg, mkx_shadermap.shader_maps(pkg), TRAIT_WIPE))
+
+
+def trait_wipe_pixel_shaders(pkg):
+    """{смещение блока: (кеш, блок)} — пиксельные шейдеры материалов TraitWipe, которые есть у B."""
+    found = mkx_shadermap.pixel_shaders(mkx_shadermap.shader_maps(pkg), trait_wipe_guids())
+    return {off: (m.cache, blob) for off, (m, _, blob) in found.items()}
+
+
+def redden_ice(pkg):
+    """Лёд полосы TraitWipe (ICE) в цвет кромки: код шейдеров той же длины, MD5 и CRC пересчитаны.
+
+    В шейдере полоса = (лёд + альбедо + френель) × альфа льда × маска; после правки она ещё × FX_EdgeColor.
+    Место под вставку дают сокращённые непосредственные операнды (mkx_dxbc.compact_immediates), остаток — nop.
+    Возвращает ([(кеш, смещение блока, индекс FX_EdgeColor в cb0)], [(кеш, смещение)] замороженных, не тронутых).
+    """
+    shaders = trait_wipe_pixel_shaders(pkg)
+    if len(shaders) != ICE_SHADER_COUNT:
+        raise ValueError(f'пиксельных шейдеров TraitWipe {len(shaders)}, ожидалось {ICE_SHADER_COUNT}')
+    done, frozen = [], []
+    for offset, (cache, blob) in sorted(shaders.items()):
+        if mkx_hvs.is_frozen(pkg, blob.offset, blob.offset + blob.size + 4):
+            frozen.append((cache, offset))
+            continue
+        ins = mkx_dxbc.instructions(mkx_dxbc.program(pkg.data, blob)[1])
+        edge = _redden_ice_program(ins)
+        mkx_dxbc.rewrite(pkg, blob, ins)
+        done.append((cache, offset, edge))
+    return done, frozen
 
 
 def recolor_texture(pkg, name, hue):
@@ -366,6 +581,11 @@ PAINTERS = {'CHAR_Raiden_B': paint_char, 'Char_Raiden_B_ScriptAssets': paint_scr
             'TRAIT_Raiden3_ScriptAssets': paint_trait}
 
 
+def painters(skin):
+    """Пакеты пункта: копии наборов вспышек в других костюмах — только если скин их красит."""
+    return dict(PAINTERS, **({name: paint_copy for name in COPIES} if touches_effects(skin) else {}))
+
+
 def first_change(pkg):
     a, b = np.frombuffer(pkg._orig, np.uint8), np.frombuffer(bytes(pkg.data), np.uint8)
     diff = np.flatnonzero(a != b)
@@ -376,7 +596,7 @@ def paint_package(src, dst, name, skin):
     """Пакет src (оригинал или пакет с экипировкой) -> dst того же размера. Замороженные байты не даст изменить
     Package.save, итог сверяет mkx_hvs.check в build."""
     pkg = Package.load(src)
-    report = PAINTERS[name](pkg, skin)
+    report = painters(skin)[name](pkg, skin)
     first, limit = first_change(pkg), mkx_hvs.editable_from(pkg)
     if first is None:
         raise ValueError(f'{name}: покраска ничего не изменила')
@@ -410,7 +630,7 @@ def build(skin, out_dir, bases=None):
     оригиналы; для скина поверх экипировки — её пакеты)."""
     os.makedirs(out_dir, exist_ok=True)
     packages, report = {}, {}
-    for name in PAINTERS:
+    for name in painters(skin):
         orig_path = os.path.join(BACKUP, name + '.xxx')
         tmp = os.path.join(out_dir, name + '.xxx.tmp')
         report[name] = paint_package((bases or {}).get(name, orig_path), tmp, name, skin)
@@ -425,26 +645,32 @@ def build(skin, out_dir, bases=None):
         packages[name + '.xxx'] = {'size': len(orig), 'original_sha256': hashlib.sha256(orig).hexdigest(),
                                    'result_sha256': hashlib.sha256(res).hexdigest(), 'patch': name + '.patch'}
     preview(skin, out_dir)
-    # Костюм B окно берёт из имени CHAR_Raiden_B.xxx, как у остальных пунктов Рейдена.
+    # Костюм окно берёт из имени пакета CHAR_Raiden_<буква>.xxx; с копиями в A, C, I их четыре, поэтому явно.
     meta = {'format': 1, 'id': skin.id, 'title': skin.title, 'hero_id': 'Raiden', 'hero_title': 'Рейден',
-            'packages': packages}
+            'costume': 'B', 'packages': packages}
     with open(os.path.join(out_dir, 'skin.json'), 'w', encoding='utf-8') as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return meta, report
 
 
-def variant(skin, edge=False, scene_lights=False, id_prefix=None):
+def variant(skin, edge=False, scene_lights=False, id_prefix=None, grey_ice=False, red_ice=False):
     """Скин с ключами командной строки: id и название пункта говорят, что в нём включено."""
     title, sid = skin.title, skin.id
     if id_prefix:
         sid = sid.replace('raiden-colors-test', id_prefix, 1)
         title = title.replace(' (тест)', f' (тест, {id_prefix})')
+    edge = edge or red_ice
     if edge:
         sid, title = sid + '-edge', title.replace(' (тест', ', с кромкой (тест')
+    if red_ice:
+        sid, title = sid + '-redice', title.replace(' (тест', ', со льдом в цвет молний (тест')
+    if grey_ice:
+        sid, title = sid + '-greyice', title.replace(' (тест', ', с серым льдом (тест')
     if scene_lights:
         sid, title = sid + '-lights', title.replace(' (тест', ', со светом сцен (тест')
     return dataclasses.replace(skin, id=sid, title=title, edge=skin.edge or edge,
-                               scene_lights=skin.scene_lights or scene_lights)
+                               scene_lights=skin.scene_lights or scene_lights, grey_ice=skin.grey_ice or grey_ice,
+                               red_ice=skin.red_ice or red_ice)
 
 
 def main():
@@ -452,15 +678,21 @@ def main():
     ap.add_argument('out', help='папка, в неё лягут <id>/ обоих скинов')
     ap.add_argument('--skin', choices=sorted(SKINS), action='append', help='только этот скин (можно повторить)')
     ap.add_argument('--edge', action='store_true', help='красить и FX_EdgeColor; id получает суффикс -edge')
+    ap.add_argument('--grey-ice', action='store_true',
+                    help='лёд в полосе по телу Вытеснителя заменить серой текстурой; id получает суффикс -greyice')
+    ap.add_argument('--red-ice', action='store_true',
+                    help='лёд в полосе по телу Вытеснителя в цвет кромки правкой кода шейдеров; включает --edge, '
+                         'id получает суффиксы -edge-redice')
     ap.add_argument('--scene-lights', action='store_true',
                     help='красить свет сцен рентгена (порядок байт не проверен в игре); id получает суффикс -lights')
     ap.add_argument('--id-prefix', help='вместо raiden-colors-test в id пункта, например raiden-lightning-test')
     args = ap.parse_args()
     for key in args.skin or SKINS:
-        skin = variant(SKINS[key], args.edge, args.scene_lights, args.id_prefix)
+        skin = variant(SKINS[key], args.edge, args.scene_lights, args.id_prefix, args.grey_ice, args.red_ice)
         meta, report = build(skin, os.path.join(args.out, skin.id))
         print(f'{skin.id}: шляпа остаётся соломенной (на листе {skin.hat}), кромка вспышек '
-              f'{"своя" if skin.edge else "голубая"}, свет сцен {"свой" if skin.scene_lights else "голубой"}')
+              f'{"своя" if skin.edge else "голубая"}, лёд полосы {"серый" if skin.grey_ice else "в цвет молний" if skin.red_ice else "голубой"}, '
+              f'свет сцен {"свой" if skin.scene_lights else "голубой"}')
         for name, lines in report.items():
             print(' ', name)
             for line in lines:

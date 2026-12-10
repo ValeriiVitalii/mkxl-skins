@@ -7,6 +7,7 @@ import struct
 import numpy as np
 import pytest
 
+import mkx_dxbc
 import mkx_hvs
 import mkx_material as mm
 import mkx_particles
@@ -16,6 +17,7 @@ import skinpatch
 from mkx_package import Package
 
 CHAR = os.path.join(r.BACKUP, 'CHAR_Raiden_B.xxx')
+COPY = {n: os.path.join(r.BACKUP, n + '.xxx') for n in r.COPIES}
 SCRIPT = os.path.join(r.BACKUP, 'Char_Raiden_B_ScriptAssets.xxx')
 TRAIT = {n: os.path.join(r.BACKUP, n + '.xxx') for n in r.PAINTERS if n.startswith('TRAIT_')}
 CRIMSON, VIOLET = r.SKINS['crimson'], r.SKINS['violet']
@@ -295,13 +297,19 @@ def test_variant_ids_and_titles():
     plain = r.variant(VIOLET)
     assert (plain.id, plain.title, plain.edge, plain.scene_lights) == (VIOLET.id, VIOLET.title, False, False)
     assert r.variant(CRIMSON, edge=True).title == 'Багровый монах, с кромкой (тест)'
+    iced = r.variant(CRIMSON, edge=True, id_prefix='raiden-lightning-test', grey_ice=True)
+    assert iced.id == 'raiden-lightning-test-crimson-edge-greyice' and iced.grey_ice and not plain.grey_ice
+    assert iced.title == 'Багровый монах, с кромкой, с серым льдом (тест, raiden-lightning-test)'
+    red = r.variant(CRIMSON, id_prefix='raiden-lightning-test', red_ice=True)
+    assert red.id == 'raiden-lightning-test-crimson-edge-redice' and red.edge and red.red_ice
+    assert red.title == 'Багровый монах, с кромкой, со льдом в цвет молний (тест, raiden-lightning-test)'
 
 
 def test_built_item(tmp_path):
     """Собранный пункт: патчи из оригиналов дают result_sha256, превью 768×1024, id тестовый."""
     meta, _ = r.build(CRIMSON, str(tmp_path / CRIMSON.id))
     assert meta['id'] == CRIMSON.id and '-test-' in meta['id'] and meta['id'].startswith('raiden-colors-')
-    assert (meta['hero_id'], meta['hero_title']) == ('Raiden', 'Рейден')
+    assert (meta['hero_id'], meta['hero_title'], meta['costume']) == ('Raiden', 'Рейден', 'B')
     assert set(meta['packages']) == {n + '.xxx' for n in r.PAINTERS}
     assert json.load(open(tmp_path / CRIMSON.id / 'skin.json', encoding='utf-8')) == meta
     import hashlib
@@ -317,9 +325,148 @@ def test_built_item(tmp_path):
         assert Image.open(tmp_path / CRIMSON.id / name).size == (768, 1024)
 
 
+def test_grey_ice_only_with_the_flag(char_crimson):
+    """Лёд телепорта Вытеснителя: без флага на месте, с флагом серый во всём наборе TraitWipe и только там."""
+    pkg, report = char_crimson
+    ice, grey = (mm.import_ref(pkg, path) for path in r.ICE)
+    assert not any('лёд' in line for line in report)
+    assert mm.retarget_texture(Package.load(CHAR), ice, grey) == (8, 16)  # 8 материалов и 8 MITV TraitWipe
+    iced = Package.load(CHAR)
+    report = r.paint_char(iced, r.variant(CRIMSON, edge=True, grey_ice=True))
+    assert 'лёд полосы CHAR_Frozen_Diff -> CHAR_Grey: хвостов 8, ReferencedTextures 16' in report
+    assert mm.retarget_texture(iced, ice, grey) == (0, 0)
+    a, b = np.frombuffer(bytes(pkg.data), np.uint8), np.frombuffer(bytes(iced.data), np.uint8)
+    diff = np.flatnonzero(a != b)
+    starts = {s for c in diff for s in range(c - 3, c + 1)
+              if struct.unpack_from('<i', pkg.data, s)[0] == ice and struct.unpack_from('<i', iced.data, s)[0] == grey}
+    assert len(starts) == 24 and all(any(s <= c < s + 4 for s in starts) for c in diff)
+    assert not any(mkx_hvs.is_frozen(iced, s, s + 4) for s in starts)
+    traitwipe = {e.offset for e in iced.exports if e.class_name.startswith('Material')
+                 and any(e.offset <= s < e.offset + e.size for s in starts)}
+    assert len(traitwipe) == 16
+
+
+def ice_shaders(pkg):
+    return {b.offset: b for e in pkg.exports if e.class_name == 'ShaderCache' for b in mkx_dxbc.blobs(pkg, e)
+            if r._ice_samples(mkx_dxbc.instructions(mkx_dxbc.program(pkg.data, b)[1]))}
+
+
+def test_red_ice_multiplies_the_ice_by_the_edge_color(char_crimson):
+    """Лёд × FX_EdgeColor во всех 28 шейдерах набора; кроме них и их CRC пакет тот же, что с одной кромкой."""
+    edged, _ = char_crimson
+    red = Package.load(CHAR)
+    report = r.paint_char(red, r.variant(CRIMSON, red_ice=True))
+    line = next(x for x in report if x.startswith('лёд полосы × FX_EdgeColor'))
+    assert 'в коде 28 шейдеров' in line
+    shaders = ice_shaders(edged)
+    assert len(shaders) == r.ICE_SHADER_COUNT == 28
+    a, b = np.frombuffer(bytes(edged.data), np.uint8), np.frombuffer(bytes(red.data), np.uint8)
+    for c in np.flatnonzero(a != b):
+        assert any(s.offset <= c < s.offset + s.size + 4 for s in shaders.values()), c
+    for off, blob in shaders.items():
+        data = bytes(red.data[off:off + blob.size])
+        assert mkx_dxbc.checksum(data) == data[4:20]
+        assert mkx_dxbc.code_crc(data) == struct.unpack_from('<I', red.data, off + blob.size)[0]
+        assert not mkx_hvs.is_frozen(red, off, off + blob.size + 4)
+        before = mkx_dxbc.instructions(mkx_dxbc.program(edged.data, blob)[1])
+        after = mkx_dxbc.instructions(mkx_dxbc.program(red.data, blob)[1])
+        ops = [w[0] & 0x7ff for w in after]
+        k = next(i for i, w in enumerate(after) if w[0] & 0x7ff == r.OP_MUL
+                 and any(op.type == 8 for op in mkx_dxbc.operands(w)) and w not in before)
+        nops = 0
+        while ops[k + 1 + nops] == mkx_dxbc.OPCODE_NOP:
+            nops += 1
+        assert [w[0] & 0x7ff for w in before] == ops[:k] + ops[k + 1 + nops:]  # вставка и nop, остальное то же
+        new = mkx_dxbc.operands(after[k])
+        assert new[1].index == new[0].index and new[2].type == 8 and new[2].index[0] == 0  # rA = rA × cb0[кромка]
+        assert f'@{off:#x} cb0[{new[2].index[1]}]' in line
+
+
+def test_red_ice_takes_every_pixel_shader_of_the_trait_wipe_set():
+    """28 шейдеров берутся по карте шейдеров восьми материалов TraitWipe: это все шейдеры набора и все шейдеры
+    пакета с выборкой льда. Поиск только по образцу кода 10.12 нашёл 8 из 28."""
+    pkg = Package.load(CHAR)
+    shaders = r.trait_wipe_pixel_shaders(pkg)
+    assert set(shaders) == set(ice_shaders(pkg)) and len(shaders) == 28
+    assert {c for c, _ in shaders.values()} == {'SeekFreeShaderCache_6', 'SeekFreeShaderCache_7'}
+    done, frozen = r.redden_ice(pkg)
+    assert {offset for _, offset, _ in done} == set(shaders) and not frozen
+
+
+def test_frozen_ice_is_refused_in_b(monkeypatch):
+    pkg = Package.load(CHAR)
+    first = min(r.trait_wipe_pixel_shaders(pkg))
+    real = mkx_hvs.is_frozen
+    monkeypatch.setattr(mkx_hvs, 'is_frozen', lambda p, a, b: a == first or real(p, a, b))
+    with pytest.raises(ValueError, match='замороженные'):
+        r.paint_char(pkg, r.variant(CRIMSON, red_ice=True))
+
+
+def test_red_ice_needs_the_edge_and_excludes_grey_ice():
+    with pytest.raises(ValueError, match='FX_EdgeColor'):
+        r.paint_char(Package.load(CHAR), dataclasses.replace(CRIMSON, red_ice=True))
+    with pytest.raises(ValueError, match='либо серый, либо красный'):
+        r.paint_char(Package.load(CHAR), dataclasses.replace(CRIMSON, edge=True, red_ice=True, grey_ice=True))
+
+
 def test_no_edge_by_default_leaves_materials_alone():
     pkg = Package.load(CHAR)
     report = r.paint_char(pkg, CRIMSON)
     assert 'FX_EdgeColor не тронут: кромка вспышек останется голубой' in report
     exports, _ = changed_exports(pkg)
     assert {c for _, c in exports} == {'MaterialInstanceConstant'}
+
+
+def test_copies_only_when_the_skin_touches_the_effects():
+    assert r.painters(CRIMSON) == r.PAINTERS
+    for skin in (r.variant(CRIMSON, edge=True), r.variant(CRIMSON, grey_ice=True), r.variant(CRIMSON, red_ice=True)):
+        assert set(r.painters(skin)) == set(r.PAINTERS) | set(r.COPIES)
+        assert all(r.painters(skin)[n] is r.paint_copy for n in r.COPIES)
+
+
+@pytest.fixture(scope='module')
+def red_b():
+    pkg = Package.load(CHAR)
+    r.paint_char(pkg, r.variant(CRIMSON, red_ice=True))
+    return pkg
+
+
+# Хвостов с FX_EdgeColor (у A в наборах есть материалы, которых нет у B) и шейдеров льда с замороженными байтами.
+COPY_FACTS = {'CHAR_Raiden_A': (45, 0), 'CHAR_Raiden_C': (38, 0), 'CHAR_Raiden_I': (38, 2)}
+
+
+@pytest.mark.parametrize('name', r.COPIES)
+def test_copy_gets_the_same_edge_and_ice_as_b(name, red_b):
+    """Копия наборов вспышек: та же кромка и тот же код льда, что у B, байт в байт; замороженный лёд — в отчёте."""
+    skin = r.variant(CRIMSON, red_ice=True)
+    pkg = Package.load(COPY[name])
+    report = r.paint_copy(pkg, skin)
+    tails, frozen = COPY_FACTS[name]
+    assert f'FX_EdgeColor {r.edge_color(CRIMSON)}: хвостов {tails}, выражений {tails}' in report
+    shaders = r.trait_wipe_pixel_shaders(pkg)
+    assert len(shaders) == 28
+    line = next(x for x in report if x.startswith('лёд полосы × FX_EdgeColor'))
+    assert f'в коде {28 - frozen} шейдеров' in line
+    b_by_code = {bytes(red_b._orig[b.offset:b.offset + b.size]): bytes(red_b.data[b.offset:b.offset + b.size])
+                 for _, b in r.trait_wipe_pixel_shaders(red_b).values()}
+    left = []
+    for off, (cache, blob) in shaders.items():
+        before, after = (bytes(x[off:off + blob.size]) for x in (pkg._orig, pkg.data))
+        if mkx_hvs.is_frozen(pkg, off, off + blob.size + 4):
+            assert after == before
+            left.append((off, f'{cache}@{off:#x}'))
+        else:
+            assert after == b_by_code[before]  # тот же байткод — та же правка
+    assert len(left) == frozen
+    if frozen:
+        assert report[-1] == 'шейдеры льда с замороженными байтами, лёд в них голубой: ' + ', '.join(
+            x for _, x in sorted(left))
+    exports, _ = changed_exports(pkg)
+    assert {c for _, c in exports} == {'Material', 'MaterialExpressionVectorParameter', 'ShaderCache'}
+
+
+def test_copy_package_keeps_the_start_up_hash(tmp_path):
+    name = 'CHAR_Raiden_I'
+    out = tmp_path / 'x.xxx'
+    r.paint_package(COPY[name], str(out), name, r.variant(CRIMSON, red_ice=True))
+    mkx_hvs.check(open(COPY[name], 'rb').read(), out.read_bytes(), name)

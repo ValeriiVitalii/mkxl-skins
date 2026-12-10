@@ -6,6 +6,7 @@ import pytest
 
 import mkx_hvs
 import mkx_lzo
+import mkx_material
 from mkx_package import Package
 
 HERE = os.path.dirname(__file__)
@@ -187,3 +188,10 @@ def test_untouched_pinned_blocks_are_never_recompressed(raiden2, tmp_path, monke
     with pytest.raises(ValueError, match='package needs'):
         p.save(tmp_path / 'big.xxx', target_size=len(p._file))
     assert seen and not any(s in pinned for s in seen)
+
+
+def test_object_path_runs_up_the_outers(pkg):
+    for i, e in enumerate(pkg.exports):
+        assert pkg.object_path(i + 1).split('.')[-1] == e.name
+    lib = 'MaterialLibraries.CHAR_MaterialLibrary.Textures.CHAR_Grey'
+    assert pkg.object_path(mkx_material.import_ref(pkg, lib)) == lib

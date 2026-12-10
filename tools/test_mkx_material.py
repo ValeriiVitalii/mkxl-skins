@@ -1,4 +1,5 @@
 import os
+import struct
 
 import numpy as np
 import pytest
@@ -66,6 +67,37 @@ def test_set_object_ref_rejects_bad_targets():
         mkx_material.set_object_ref(p, 'Tremor_Projectile_Crystal_Sk', 'Materials', 'Tremor_CrystalRock_MIC', index=2)
     with pytest.raises(KeyError):
         mkx_material.set_object_ref(p, 'Tremor_Buzzsaw_Crystal_MIC', 'Parent', 'NoSuchObject')
+
+
+FROZEN = 'MaterialLibraries.CHAR_MaterialLibrary.EffectTextures.CHAR_Frozen_Diff'
+GREY = 'MaterialLibraries.CHAR_MaterialLibrary.Textures.CHAR_Grey'
+
+
+def test_import_ref_needs_the_full_path():
+    p = Package.load(BACKUP)
+    assert mkx_material.import_ref(p, FROZEN) < 0 and mkx_material.import_ref(p, GREY) < 0
+    assert mkx_material.import_ref(p, FROZEN) != mkx_material.import_ref(p, GREY)
+    with pytest.raises(KeyError):
+        mkx_material.import_ref(p, 'CHAR_Frozen_Diff')
+
+
+def swapped(a, b, old, new):
+    """Where int32 old of package a became new in b, and whether those values cover every changed byte."""
+    changed = changed_bytes(a, b)
+    starts = {s for c in changed for s in range(c - 3, c + 1)
+              if struct.unpack_from('<i', a.data, s)[0] == old and struct.unpack_from('<i', b.data, s)[0] == new}
+    return starts, all(any(s <= c < s + 4 for s in starts) for c in changed)
+
+
+def test_retarget_texture_swaps_only_the_references():
+    p, orig = Package.load(BACKUP), Package.load(BACKUP)
+    ice, grey = mkx_material.import_ref(p, FROZEN), mkx_material.import_ref(p, GREY)
+    tails, refs = mkx_material.retarget_texture(p, ice, grey)
+    assert tails > 0 and refs > 0
+    starts, covered = swapped(orig, p, ice, grey)
+    assert len(starts) == tails + refs and covered
+    assert mkx_material.retarget_texture(p, ice, grey) == (0, 0)
+    assert len(p.data) == len(orig.data)
 
 
 TRAIT3 = os.path.join(HERE, 'backup', 'TRAIT_TREMOR3_SCRIPTASSETS.xxx')
@@ -317,3 +349,16 @@ def test_add_params_reject_what_cannot_be_added():
         mkx_material.template_param(p, TINT_TEMPLATES, 'VectorParameterValues', 'NoSuchColor', (1, 1, 1, 1))
     with pytest.raises(ValueError):  # no room: nothing dropped
         mkx_material.add_params(p, LEATHER_B, params, [])
+
+
+def test_uniform_expressions_list_the_tail_in_order():
+    """Костюм набора LightningPhase у Рейдена B: векторы, потом скаляры; FX_EdgeColor — четвёртый вектор."""
+    p = Package.load(os.path.join(HERE, 'backup', 'CHAR_Raiden_B.xxx'))
+    tail = mkx_material.uniform_expressions(p, p.exports[269])
+    vectors = [u for u in tail if u.kind == 'VectorParameter']
+    assert [u.param for u in vectors[:4]] == ['WOUNDS_ColorA', 'WOUNDS_ColorB', 'SelectionColor', 'FX_EdgeColor']
+    assert vectors[3].value == pytest.approx((0.75, 1.25, 1.5, 0.0))
+    scalars = [u.param for u in tail if u.kind == 'ScalarParameter']
+    assert scalars.index('DissolveValue') == scalars.index('LightningValue') + 1
+    assert {u.kind for u in tail} >= {'Time', 'Constant', 'Periodic', 'FoldedMath', 'AppendVector', 'Texture'}
+    assert all(a.offset < b.offset for a, b in zip(tail, tail[1:]))
