@@ -48,6 +48,7 @@ def test_colour_row_paints_over_the_gear_package(tmp_path):
     item = s.items()[1]
     meta, report = s.build_item(item, ORIG_B, str(tmp_path))
     assert set(meta['packages']) == {n + '.xxx' for n in r.painters(item.skin)}
+    assert r.SELECT + '.xxx' in meta['packages']  # молнии на экране выбора — свой пакет
     assert (meta['set'], meta['palette'], meta['costume']) == ('set1', 'raiden-crimson', 'B')
     assert any(line.startswith('FX_EdgeColor (1.7, 0.102, 0.102') for line in report['CHAR_Raiden_A'])
     assert not os.path.exists(tmp_path / 'paint')

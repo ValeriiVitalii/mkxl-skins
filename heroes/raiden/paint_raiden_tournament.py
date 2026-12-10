@@ -19,7 +19,10 @@ final_2_violet): каждый цвет — то, как освещённая ч�
   --scene-lights;
 - TRAIT_Raiden1/2/3_ScriptAssets: частицы и текстуры эффектов, которых нет в пакете костюма (искры у рук
   «Бога грома», молнии на теле и телепорты Вытеснителя, ловушка «Повелителя бурь»). Эти пакеты общие для всех
-  костюмов Рейдена.
+  костюмов Рейдена;
+- UI_PS_RAIDEN_SCRIPTASSETS: экран выбора бойца. Свои копии частиц (шар молний «Бога грома», заряд рук, искры,
+  руны шляпы), тех же текстур молний и свечения шляпы третьей вариации: боевые пакеты экран выбора не берёт,
+  10.12 со скином молнии там остались синими. Пакет тоже общий для всех костюмов.
 
 Игра при запуске сверяет хеш начала каждого пакета (mkx_hvs). Package.save сохраняет сжатую длину блоков в
 проверяемой части и дословно оставляет команды LZO в окнах хеша, поэтому частицы и текстуры красятся во всех
@@ -560,13 +563,16 @@ def patch_scene_lights(pkg, skin):
     return f'свет сцен рентгена: {done} источников, LightColor -> {skin.lightning} с прежней яркостью'
 
 
-def paint_script(pkg, skin):
-    report = recolor_fx(pkg, skin, TEXTURES)
+def paint_hat_glow(pkg, skin):
     mic, param = HAT_GLOW
     old = mm.vector_params(pkg, mic)[param]
     peak = max(old[:3])
     mm.set_vector_param(pkg, mic, param, tuple(c * peak for c in lightning_rgb(skin)) + (old[3],))
-    report.append(f'{mic}.{param}: {tuple(round(x, 2) for x in old)} -> цвет молний той же силы')
+    return f'{mic}.{param}: {tuple(round(x, 2) for x in old)} -> цвет молний той же силы'
+
+
+def paint_script(pkg, skin):
+    report = recolor_fx(pkg, skin, TEXTURES) + [paint_hat_glow(pkg, skin)]
     if skin.scene_lights:
         report.append(patch_scene_lights(pkg, skin))
     return report
@@ -576,9 +582,17 @@ def paint_trait(pkg, skin):
     return recolor_fx(pkg, skin, TRAIT_TEXTURES)
 
 
+def paint_select(pkg, skin):
+    """Экран выбора. Из текстур молний в пакете только TRAIT_TEXTURES; остальные текстуры эффектов — серые
+    маски (*_Pmsk, RA_Lightning_Block_Pmsk тоже), их не трогаем. Иконки вариаций в кругах — JPEG в общем
+    ui_ps_CharGrid, не здесь."""
+    return recolor_fx(pkg, skin, TRAIT_TEXTURES) + [paint_hat_glow(pkg, skin)]
+
+
+SELECT = 'UI_PS_RAIDEN_SCRIPTASSETS'
 PAINTERS = {'CHAR_Raiden_B': paint_char, 'Char_Raiden_B_ScriptAssets': paint_script,
             'TRAIT_Raiden1_ScriptAssets': paint_trait, 'TRAIT_Raiden2_ScriptAssets': paint_trait,
-            'TRAIT_Raiden3_ScriptAssets': paint_trait}
+            'TRAIT_Raiden3_ScriptAssets': paint_trait, SELECT: paint_select}
 
 
 def painters(skin):

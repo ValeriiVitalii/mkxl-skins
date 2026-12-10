@@ -240,6 +240,35 @@ def test_trait_effects_recolored(name, tmp_path):
     assert (first < mkx_hvs.editable_from(base)) == checked
 
 
+SELECT = os.path.join(r.BACKUP, r.SELECT + '.xxx')
+SELECT_MODULES = {'ParticleModuleColor', 'ParticleModuleColorOverLife', 'ParticleModuleFXLight'}
+
+
+@pytest.mark.parametrize('skin', [CRIMSON, VIOLET], ids=lambda s: s.id)
+def test_select_screen_lightning_recolored(skin, tmp_path):
+    """Экран выбора: свои копии частиц, текстур молний и свечения шляпы — в цвет молний скина, маски не тронуты."""
+    out = tmp_path / 'x.xxx'
+    report = r.paint_package(SELECT, str(out), r.SELECT, skin)
+    assert os.path.getsize(out) == os.path.getsize(SELECT)
+    pkg, base = Package.load(out), Package.load(SELECT)
+    assert blue_samples(base) > 300
+    hues = []
+    assert blue_samples(pkg, skin, hues) == 0
+    want = hue_of(skin)
+    assert hues and all(min(abs(h - want), 360 - abs(h - want)) < 1 for h in hues)
+    for t in r.TRAIT_TEXTURES:
+        assert blue_share(base, t, skin) > 0.1 and blue_share(pkg, t, skin) < 0.02, t
+    assert report[0].startswith('частицы и их свет: 10 систем, 33 таблиц')
+    assert not any('замороженн' in line for line in report)
+    glow = mm.vector_params(pkg, r.HAT_GLOW[0])[r.HAT_GLOW[1]]
+    assert glow[:3] == pytest.approx(r.lightning_rgb(skin))
+    base.data[:] = pkg.data
+    exports, _ = changed_exports(base)
+    assert {n for n, c in exports if c == 'Texture2D'} == set(r.TRAIT_TEXTURES)
+    assert {n for n, c in exports if c == 'MaterialInstanceConstant'} == {r.HAT_GLOW[0]}
+    assert {c for _, c in exports} - {'Texture2D', 'MaterialInstanceConstant'} == SELECT_MODULES
+
+
 def test_frozen_tables_are_left_and_reported(monkeypatch):
     pkg = Package.load(TRAIT['TRAIT_Raiden2_ScriptAssets'])
     system = sorted({e.name for e in pkg.exports if e.class_name == 'ParticleSystem'})[0]

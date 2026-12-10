@@ -122,6 +122,16 @@
   Сборщик делает то же самое (`COPIES`, `paint_copy`): `--skin crimson --red-ice --id-prefix raiden-lightning-test`
   даёт все 8 пакетов байт в байт как у проверенного `…-crimson-edge-all`. Шейдеры льда он берёт по картам
   `TraitWipe` из `_B` (`trait_wipe_pixel_shaders`), девятый материал набора в `_A` не трогает. **[файлы]**
+- **Экран выбора — `UI_PS_RAIDEN_SCRIPTASSETS`.** Сценарий `MKScript/UI_PS_Raiden.mko` берёт из него 10 систем
+  частиц: шар молний и луч из руки превью «Бога грома» (`RA_UI_LightningBall_FX`, `RA_UI_HandBeam_FX`), заряд и
+  искры рук (`RA_ChargedHands_ArmCharge_*_Spline_FX`, `RA_Trait1_ArmSparx_FX`), молнии по телу (`RA_Ambient_2_FX`,
+  `RA_Trait1_Spline_FX`), руны шляпы (`RA_Trait3_Hat_FX`), удар (`RA_EOR_HandStrike_*`). В них 33 таблицы цвета со
+  светом, ни одна не заморожена. Ещё в пакете цветные `FX_Electricity_TriBolt_DiffA` и `FX_TYL_Electricity_2_Diff`
+  (как в `TRAIT_*`) и своё `Raiden_A_Hat_Trait3_MIC.GLOW_Color`. Остальные текстуры — серые маски, у MIC частиц
+  цвета нет, `DistributionVectorParticleParameter` — только точки лучей. Полоса по телу Вытеснителя на экране
+  выбора — набор `TraitWipe` из пакетов костюмов (`SetRaidenTrait2MeshMaterialEffect`, `TraitWipe_In`). **[файлы]**
+  10.12 в пунктах «Лиловой бури» и «Индиго» без этого пакета молнии на экране выбора были синими. **[игра]**
+  Пункты расцветок красят его (`paint_select`): 10.12 молнии на экране выбора стали цвета скина. **[игра]**
 - **Четыре набора материалов тела и их MITV.** В `CHAR_Raiden_B` по 8–10 материалов в пакетах
   `BaseMaterials_LightningPhase` (#270–279), `_TraitWipe` (#281–288), `_Wipe` (#290–299), `_WipeEX` (#301–310).
   MITV к ним лежат в пакетах `…_In` и `…_Out` (#1601–1674). `LightningPhase_In/Out` ведут `LightningValue`
@@ -184,12 +194,13 @@
   `--grey-ice` (лёд в полосе по телу Вытеснителя серый, id `…-greyice`), `--red-ice` (лёд в цвет кромки кодом
   шейдеров, id `…-edge-redice`), `--scene-lights` (свет сцен рентгена, id `…-lights`), `--id-prefix` (вместо
   `raiden-colors-test` в id). С любым из первых трёх в пункт идут ещё `CHAR_Raiden_A`, `_C`, `_I` с той же
-  кромкой и льдом, а в `skin.json` — `"costume": "B"`. Его пункты — тестовые: в меню и архив они не идут.
+  кромкой и льдом, а в `skin.json` — `"costume": "B"`. Экран выбора (`UI_PS_RAIDEN_SCRIPTASSETS`) в пункте всегда.
+  Его пункты — тестовые: в меню и архив они не идут.
 - **Пункты меню собирает `heroes/raiden/set1_skins.py`, как `druza_skins.py` у Тремора:** набор «Набор 1 «Страж
   грозы»» (`set1`) на костюме «Турнирный» и три строки — `raiden-set1` (родные цвета), `raiden-crimson-set1`,
   `raiden-violet-set1`. Экипировка собирается из кода (`gear_tests.build_steps('all')`, 10.12 байт в байт как
   проверенный в игре `raiden-gear-all`), расцветка ложится поверх, у обеих расцветок включены кромка и лёд во всех
-  костюмах. Папка — `heroes/raiden/build/set1-skins/menu/`, её берут `install_switcher.sh` и `make_dist.sh`.
+  костюмах и перекрашен экран выбора; у «По умолчанию» экран выбора родной. Папка — `heroes/raiden/build/set1-skins/menu/`, её берут `install_switcher.sh` и `make_dist.sh`.
   Превью — только снимки из игры в `heroes/raiden/skins/previews/<id>/`, пока их нет. **[файлы]**
   Вещи на ткани получат оттенок своей секции целиком (обесцвечивание 1.0, как у второго игрока, раздел про
   `_AP_` в `docs/skin-pitfalls.md`): наплечники и бумага сидэ — цвет кимоно, наручи и поножи — цвет обмоток, жгут
