@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 
 import gear_lib as gl
+import gear_scorch
 from donor import world_bones
 from ideas_lib import vnoise3
 from mkx_skelmesh import mesh_skeleton
@@ -479,7 +480,7 @@ def bleed(a, painted, free, r):
 def _hat_brim_mask():
     _, hat = _orig_edits()
     cone = gl.components(hat, gl.section_rows(hat, 0))[0]       # конус с полями; каркас забирают другие вещи
-    return gl.texel_mask(hat.UV[:, :2], hat.tris[cone], 2048)
+    return gl.texel_mask(hat.UV[:, :2], hat.tris[cone], 2048) & ~gear_scorch.footprint()   # без копоти
 
 
 def hat_straw(diff):

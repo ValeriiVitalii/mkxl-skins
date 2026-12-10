@@ -20,6 +20,7 @@ import numpy as np
 from PIL import Image
 
 import gear_lib as gl
+import gear_scorch
 from donor import world_bones
 from ideas_lib import vnoise3
 from mkx_package import Package
@@ -364,7 +365,7 @@ def straw_color(diff, hat):
     """Цвет канта: средняя солома конуса шляпы в Diff основы, осветлённая до соломы эскиза."""
     cone = gl.components(hat, gl.section_rows(hat, 0))[0]
     a = np.asarray(diff.convert('RGB'))
-    m = gl.texel_mask(hat.UV[:, :2], hat.tris[cone], a.shape[0])
+    m = gl.texel_mask(hat.UV[:, :2], hat.tris[cone], a.shape[0]) & ~gear_scorch.footprint()   # без копоти
     return np.clip(np.median(a[m], 0) * STRAW_GAIN, 0, 255)
 
 

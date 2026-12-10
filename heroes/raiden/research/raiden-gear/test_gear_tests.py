@@ -13,17 +13,15 @@ import mkx_texture
 import skinpatch
 from mkx_package import Package
 
-SET = ('pads', 'bracers', 'shins', 'belt', 'crest', 'ofuda')
+SET = ('pads', 'bracers', 'shins', 'belt', 'ofuda', 'scorch')
 TITLES = {
     'pads': 'наплечники',
     'bracers': 'наручи',
     'shins': 'поножи',
     'belt': 'пояс-жгут и бумажные молнии',
-    'crest': 'гребень-молния',
     'ofuda': 'талисманы на шляпе',
+    'scorch': 'шляпа, опалённая молниями',
     'all': 'весь набор',
-    'wraps-alt': 'наручи и поножи, отделка запасным слоем (проба)',
-    'crest-metal': 'гребень, металл (проба)',
 }
 MESH_KEYS = ('P', 'T', 'SK', 'UV', 'PM', 'tris', 'adj')
 
@@ -67,7 +65,7 @@ def reverse_all(root, items):
 
 
 def test_items_and_titles():
-    assert list(gt.ITEMS) == list(SET) + ['all', 'wraps-alt', 'crest-metal']
+    assert list(gt.ITEMS) == list(SET) + ['all']
     assert {k: v[0] for k, v in gt.ITEMS.items()} == TITLES
     for key in SET:
         assert [name for name, _ in gt.ITEMS[key][1]] == [key]
@@ -75,13 +73,34 @@ def test_items_and_titles():
     assert [fn for _, fn in gt.ITEMS['all'][1]] == [gt.ITEMS[k][1][0][1] for k in SET]
 
 
-def test_probe_layers():
-    (b_name, b), (s_name, s) = gt.ITEMS['wraps-alt'][1]
-    assert b.func is gt.gear_bracers.build and b.keywords == {'alt_trim': True}
-    assert s.func is gt.gear_shins.build and s.keywords == {'alt_trim': True}
-    ((c_name, c),) = gt.ITEMS['crest-metal'][1]
-    assert c.func is gt.gear_crest.build and c.keywords == {'metal': True}
-    assert len({b_name, s_name}) == 2
+def test_crest_and_probes_dropped():
+    """Гребень заменён опалённой шляпой, пробы запасного слоя сняты: ни пунктом, ни слоем «all»."""
+    for key in ('crest', 'wraps-alt', 'crest-metal'):
+        assert key not in gt.ITEMS
+    layers = [name for _, ls in gt.ITEMS.values() for name, _ in ls]
+    assert not [n for n in layers if 'crest' in n or n.endswith('-alt')]
+
+
+def test_prune_menu(tmp_path):
+    menu = tmp_path / 'menu'
+    for d in ('raiden-gear-crest', 'raiden-gear-wraps-alt', 'raiden-gear-scorch', 'raiden-gear-all', 'other-skin'):
+        (menu / d).mkdir(parents=True)
+        (menu / d / 'skin.json').write_text('{}')
+    gone = gt.prune_menu(str(tmp_path))
+    assert sorted(os.path.basename(p) for p in gone) == ['raiden-gear-crest', 'raiden-gear-scorch',
+                                                         'raiden-gear-wraps-alt']
+    assert sorted(os.listdir(menu)) == ['other-skin', 'raiden-gear-all']
+    assert gt.prune_menu(str(tmp_path / 'nowhere')) == []
+
+
+def test_delivered_menu_exact():
+    """Сданное build/menu/: только весь набор, без отдельных вещей и снятых пунктов."""
+    menu = os.path.join(gl.BUILD, 'menu')
+    if not os.path.isdir(menu):
+        pytest.skip('меню не собрано')
+    got = sorted(d for d in os.listdir(menu) if d.startswith(gt.ID_PREFIX))
+    assert gt.MENU == ('all',)
+    assert got == ['raiden-gear-all']
 
 
 def test_builds_keep_shared_masks(root, items, shared_masks):
@@ -212,7 +231,7 @@ def _blocks(m):
     return np.kron(m.reshape(S // 4, 4, S // 4, 4).any((1, 3)), np.ones((4, 4), bool))
 
 
-@pytest.mark.parametrize('key', list(SET) + ['wraps-alt', 'crest-metal'])
+@pytest.mark.parametrize('key', list(SET))
 def test_paint_inside_own_mask(key, root, items):
     """Маска вещи — её фактическая краска (точки под треугольниками и кайма разгона). На верхнем уровне каждой
     текстуры точка, отличная от оригинала хоть на единицу, лежит в маске (для Norm 4096 — в маске, увеличенной
@@ -296,7 +315,7 @@ def test_packages_structure(root, items, reverse_all):
 
 
 def test_startup_hash(root, items, reverse_all):
-    """Каждый слой каждого пункта (отдельные вещи, «all», пробы) и «all» в обратном порядке проходят проверку игры
+    """Каждый слой каждого пункта (отдельные вещи и «all») и «all» в обратном порядке проходят проверку игры
     при запуске: окна сжатого файла, которые она хеширует, как у оригинала."""
     paths = [reverse_all] + [os.path.join(root, 'steps', key, d, gl.CHAR)
                              for key in gt.ITEMS for d in os.listdir(os.path.join(root, 'steps', key))]
@@ -304,7 +323,7 @@ def test_startup_hash(root, items, reverse_all):
     assert not bad, bad
 
 
-@pytest.mark.parametrize('key', list(TITLES))
+@pytest.mark.parametrize('key', gt.MENU)
 def test_delivered_menu_folder(key, tmp_path):
     """Сданная папка build/menu/raiden-gear-<ключ>: skin.json и патч дают из оригинала целый пакет, который сам
     описывает skin.json. Папки нет — проверять нечего."""

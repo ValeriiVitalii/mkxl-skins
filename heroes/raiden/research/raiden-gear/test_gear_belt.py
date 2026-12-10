@@ -559,7 +559,8 @@ def test_patch_uv(orig, result):
     P = e.P.astype('f8')
     t = e.tris[res.patch_rows].astype('i8')
     a3 = np.linalg.norm(np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]]), axis=1) / 2
-    a2 = np.abs(np.cross(U[t[:, 1]] - U[t[:, 0]], U[t[:, 2]] - U[t[:, 0]])) / 2
+    du, dv = U[t[:, 1]] - U[t[:, 0]], U[t[:, 2]] - U[t[:, 0]]
+    a2 = np.abs(du[:, 0] * dv[:, 1] - du[:, 1] * dv[:, 0]) / 2    # np.cross с 2D-векторами в numpy 2.5 — ошибка
     dens = np.sqrt(a2 / a3)           # точек атласа на см; у ткани штанов около 7
     assert dens.min() > 1.0 and np.median(dens) > 4.0
 

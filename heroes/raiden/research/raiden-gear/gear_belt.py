@@ -29,6 +29,7 @@ import numpy as np
 from PIL import Image
 
 import gear_lib as gl
+import gear_scorch
 from druza_mesh import dilate, raster
 from mkx_package import Package
 from render import unpack_bones, unpack_normals
@@ -816,7 +817,8 @@ def _bundle(orig, rows, seed):
 
 def straw_mask(size=2048):
     """Точки атласа конуса шляпы (самый крупный кусок шляпы), которые не делит ни другой кусок шляпы, ни тело:
-    гребень и талисманы красят только забранные куски каркаса, так что цвет соломы от них не зависит."""
+    гребень и талисманы красят только забранные куски каркаса, а точки опалённой шляпы исключены, так что цвет
+    соломы от вещей на шляпе не зависит."""
     return _straw_mask(size)
 
 
@@ -826,7 +828,10 @@ def _straw_mask(size):
     pieces = gl.components(h, np.arange(len(h.tris)))
     other = np.concatenate(pieces[1:])
     rows = np.concatenate([gl.section_rows(e, i) for i in ATLAS_SECTIONS])
-    return _mask(h, pieces[0], size) & ~_mask(h, other, size) & ~_mask(e, rows, size)
+    m = _mask(h, pieces[0], size) & ~_mask(h, other, size) & ~_mask(e, rows, size)
+    fp = gear_scorch.footprint()
+    fp = gl.pool_mask(fp, size) if size <= 2048 else np.kron(fp, np.ones((size // 2048,) * 2, bool))
+    return m & ~fp
 
 
 def straw_color(diff):

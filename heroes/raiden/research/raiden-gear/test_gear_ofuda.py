@@ -88,12 +88,15 @@ def test_shape(placed):
     d = placed.detail
     assert len(placed.strips) == 3
     lengths = []
-    for s in placed.strips:
+    for i, s in enumerate(placed.strips):
         for layer in (s.front, s.back):
             p = d.pos[layer]
             top, bottom = p[s.rows == 0], p[s.rows == s.rows.max()]
-            assert np.isclose(np.linalg.norm(top[0] - top[1]), go.WIDTH, atol=1e-3)
-            assert np.isclose(np.linalg.norm(bottom[0] - bottom[1]), go.WIDTH, atol=1e-3)
+            assert np.isclose(np.linalg.norm(top[0] - top[-1]), go.WIDTH, atol=1e-3)
+            if i != go.SHORT:
+                assert np.isclose(np.linalg.norm(bottom[0] - bottom[-1]), go.WIDTH, atol=1e-3)
+            # длина по бумаге: от середины верхней кромки до самой дальней точки низа
+            assert np.isclose(np.linalg.norm(bottom - top.mean(0), axis=1).max(), s.length, atol=0.1)
         lengths.append(s.length)
         # два слоя со встречными нормалями на расстоянии толщины
         nf, nb = d.nrm[s.front], d.nrm[s.back]
@@ -103,7 +106,28 @@ def test_shape(placed):
         # лицевой слой смотрит наружу, от оси шляпы
         radial = d.pos[s.front][:, :2] / np.linalg.norm(d.pos[s.front][:, :2], axis=1, keepdims=True)
         assert (np.sum(nf[:, :2] * radial, axis=1) > 0.6).all()
-    assert all(7.0 <= x <= 9.0 for x in lengths) and len(set(np.round(lengths, 2))) == 3
+    long = [x for i, x in enumerate(lengths) if i != go.SHORT]
+    assert all(7.0 <= x <= 9.0 for x in long) and len(set(np.round(lengths, 2))) == 3
+
+
+def test_short_strip_burnt_off(placed):
+    """Средняя полоска сгорела: заметно короче остальных (5,5–6,5 см вместо 9) и с рваным концом — зубцы
+    геометрией: концы нижнего ряда на разной длине, и низ не ровная линия."""
+    s = placed.strips[go.SHORT]
+    assert go.SHORT == 1 and 5.5 <= s.length <= 6.5
+    assert s.length <= min(x.length for i, x in enumerate(placed.strips) if i != go.SHORT) - 0.7
+    ec, es = s.edge
+    assert len(ec) >= 4 and np.ptp(es) >= 0.5 and es.min() >= 5.5
+    # зубцы: соседние концы то длиннее, то короче
+    assert (np.diff(np.sign(np.diff(es))) != 0).sum() >= 2
+    d = placed.detail
+    for layer in (s.front, s.back):
+        bottom = s.rows == s.rows.max()
+        assert bottom.sum() == len(ec)
+        tri = d.tris[np.isin(d.tris, layer).all(1)]
+        assert np.isin(layer[bottom], tri).all()
+    for x in placed.strips:
+        assert np.array_equal(np.sort(x.s[x.rows == x.rows.max()]), np.sort(x.edge[1]))
 
 
 def test_hang_back_right_under_brim(placed, orig):
@@ -200,6 +224,72 @@ def test_paper_with_red_marks(built, placed):
     norm = _decoded(pkg, 'Raiden_B_Norm')
     under = gl.texel_mask(d.uv0, d.tris, gh.ATLAS)
     assert np.abs(np.median(norm[np.kron(under, np.ones((2, 2), bool))][:, :3], 0) - gh.FLAT_NORMAL).max() <= 3
+
+
+def _layer_texels(placed, i, k):
+    """Точки атласа под треугольниками слоя k (0 — лицо) полоски i: ys, xs, s и c (см, как Strip.c)."""
+    d, st = placed.detail, placed.strips[i]
+    layer = (st.front, st.back)[k]
+    m = gl.texel_mask(d.uv0, d.tris[np.isin(d.tris, layer).all(1)], gh.ATLAS)
+    ys, xs = np.nonzero(m)
+    isl = placed.islands[(go.ISLAND_FRONT, go.ISLAND_BACK)[k]]
+    a, b = isl.local(xs + 0.5, ys + 0.5, st.span[k])
+    return ys, xs, a * st.length, (np.clip(b, 0, 1) - 0.5) * go.WIDTH / st.cdir[k]
+
+
+def test_charred_bottom(built, placed):
+    """Низ каждой полоски обуглен с обеих сторон, выше — подпалина, верх — чистая бумага. Ширина угольной полосы
+    у полосок разная, в пределах 0,6–1,5 см."""
+    diff = _decoded(Package.load(built), 'Raiden_B_DIFF')[..., :3]
+    assert len(set(go.CHAR_DEPTH)) == 3
+    assert 0.6 <= min(go.CHAR_DEPTH) - go.CHAR_JAG and max(go.CHAR_DEPTH) + go.CHAR_JAG <= 1.5
+    widths = []
+    for i, st in enumerate(placed.strips):
+        for k in (0, 1):
+            ys, xs, s, c = _layer_texels(placed, i, k)
+            dist = np.interp(c, *st.edge) - s
+            px = diff[ys, xs]
+            dark = px.max(1) < 70
+            assert dark[dist < 0.5].mean() > 0.95, (i, k)
+            top = s < 1.0
+            assert np.abs(np.median(px[top], 0) - go.PAPER_RGB).max() <= 8, (i, k)
+            # подпалина: между углём и бумагой точки темнее бумаги, но не уголь
+            mid = (dist > go.CHAR_DEPTH[i] + go.CHAR_JAG + 0.1) & (dist < go.CHAR_DEPTH[i] + 0.6)
+            sing = px[mid].astype(float)
+            assert (sing.mean(1) < np.mean(go.PAPER_RGB) - 20).mean() > 0.5 and (sing.max(1) >= 70).mean() > 0.5, (i, k)
+            # ширина угольной полосы — по точкам у середины ширины (подпалины на бумаге выше 3 см от края)
+            mc = (np.abs(c) < 0.6) & (dist < 2.5)
+            widths.append(np.percentile(dist[mc & dark], 99))
+    assert all(0.5 <= w <= 1.7 for w in widths), widths
+    assert np.ptp(widths) > 0.15
+
+
+def test_scorch_spots(built, placed):
+    """Подпалины на бумаге: в середине уголь с обеих сторон; знак под первой темнеет."""
+    diff = _decoded(Package.load(built), 'Raiden_B_DIFF')[..., :3]
+    assert 1 <= len(go.SPOTS) <= 2
+    inked = 0
+    for j, (i, s0, c0, rad) in enumerate(go.SPOTS):
+        for k in (0, 1):
+            ys, xs, s, c = _layer_texels(placed, i, k)
+            core = np.hypot(s - s0, c - c0) < rad * go.SPOT_CORE * 0.5
+            assert core.sum() > 5 and (diff[ys[core], xs[core]].max(1) < 70).all(), (j, k)
+            if j == 0:
+                st = placed.strips[i]
+                isl = placed.islands[(go.ISLAND_FRONT, go.ISLAND_BACK)[k]]
+                my, mx, cov = go._marks(isl, st.span[k], st.length)
+                ink = np.zeros((gh.ATLAS, gh.ATLAS), bool)
+                ink[my[cov > 0.9], mx[cov > 0.9]] = True
+                under = ink[ys, xs] & (np.hypot(s - s0, c - c0) < rad * go.SPOT_CORE)
+                inked += under.sum()
+                assert not (diff[ys[under], xs[under]][:, 0] > 110).any()
+    assert inked > 10
+
+
+def test_deterministic(built, tmp_path):
+    again = go.build(str(tmp_path / 'again' / gl.CHAR), gl.ORIG)
+    with open(built, 'rb') as a, open(again, 'rb') as b:
+        assert a.read() == b.read()
 
 
 def test_paper_is_shirt_white(body):

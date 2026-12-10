@@ -188,7 +188,8 @@ def test_both_orders_same_package(both):
         assert all(np.array_equal(getattr(x, k), getattr(y, k)) for k in KEYS), name
     # уровни текстур байт в байт до 64 точек на сторону атласа 2048. На мелких уровнях краска гребня и
     # талисманов попадает в один блок BC7: второй по счёту перекодирует его из уже сжатой краски первого,
-    # и блок выходит чуть другим. Это уровни, где весь атлас — 32 точки и меньше
+    # и блок выходит чуть другим. Это уровни, где весь атлас — 32 точки и меньше. Допуск — как ORDER_MIP_UNITS
+    # в gear_tests: с углём на опалённых талисманах (задача 8) разница на уровне 16 — 33 единицы
     for name in ('Raiden_B_DIFF', 'Raiden_B_Norm', 'Raiden_B_Pmsk'):
         t = mkx_texture.read_texture(a, name)
         for k, mip in enumerate(t.mips):
@@ -200,7 +201,7 @@ def test_both_orders_same_package(both):
             else:
                 assert blocks <= 2, (name, k)
                 dx = np.asarray(mkx_texture.decode_mip(a, mip), int) - np.asarray(mkx_texture.decode_mip(b, mip), int)
-                assert np.abs(dx).max() <= 32, (name, k)
+                assert np.abs(dx).max() <= 40, (name, k)
 
 
 def test_both_take_whole_frame_and_keep_the_rest(both, orig):
