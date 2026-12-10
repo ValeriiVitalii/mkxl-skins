@@ -24,10 +24,16 @@ else
 fi
 
 # Те же пункты меню, что в архиве для друзей (make_dist.sh): только наборы, расцветки из dist/Skins в меню не идут.
-MENU=../heroes/tremor/research/real-skin/build/druza-skins/menu
-[ -d "$MENU" ] || { echo "Нет $MENU: сначала соберите пункты наборов (heroes/tremor/research/real-skin/druza_skins.py)" >&2; exit 1; }
+MENUS=(../heroes/tremor/research/real-skin/build/druza-skins/menu ../heroes/raiden/build/set1-skins/menu)
+for menu in "${MENUS[@]}"; do
+    [ -d "$menu" ] || { echo "Нет $menu: сначала соберите пункты наборов (druza_skins.py у Тремора, set1_skins.py у Рейдена)" >&2; exit 1; }
+done
 mkdir -p "$GAME/Skins/_originals"
-rsync -a --itemize-changes "$MENU/" "$GAME/Skins/" | grep -q . && echo "Скины: обновлены" || echo "Скины: без изменений"
+changed=
+for menu in "${MENUS[@]}"; do
+    rsync -a --itemize-changes "$menu/" "$GAME/Skins/" | grep -q . && changed=1
+done
+[ -n "$changed" ] && echo "Скины: обновлены" || echo "Скины: без изменений"
 
 # В _originals попадают только настоящие оригиналы: хеш совпадает с original_sha256 хотя бы одного скина.
 python3 - "$GAME/Skins" backup <<'PY'

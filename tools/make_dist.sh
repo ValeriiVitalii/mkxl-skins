@@ -1,13 +1,14 @@
 #!/bin/bash
-# Архив для друзей с Windows: дополнение, загрузчик ASI, скины Тремора и инструкция. Результат — dist/MKXSkins-Tremor.zip.
+# Архив для друзей с Windows: дополнение, загрузчик ASI, скины Тремора и Рейдена и инструкция. Результат — dist/MKXSkins.zip.
 # Внутри архива папка MK10 повторяет папку игры: её содержимое перетаскивается в игру как есть.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-OUT=dist/MKXSkins-Tremor.zip
+OUT=dist/MKXSkins.zip
 # Расцветку без набора выбрать нельзя, поэтому в меню только пункты наборов: у Тремора их собирает
-# heroes/tremor/research/real-skin/druza_skins.py. Расцветки из dist/Skins — сырьё для этих пунктов, сами в меню не идут.
-SKIN_SOURCES=(../heroes/tremor/research/real-skin/build/druza-skins/menu)
+# heroes/tremor/research/real-skin/druza_skins.py, у Рейдена — heroes/raiden/set1_skins.py. Расцветки сами в меню
+# не идут: они сырьё для этих пунктов. Источники те же, что в install_switcher.sh.
+SKIN_SOURCES=(../heroes/tremor/research/real-skin/build/druza-skins/menu ../heroes/raiden/build/set1-skins/menu)
 
 make -s -C switcher all
 
@@ -18,6 +19,7 @@ mkdir -p "$RETAIL" "$STAGE/MK10/Skins"
 cp switcher/build/MKXSkins.asi switcher/third_party/asi-loader/dinput8.dll "$RETAIL/"
 
 for src in "${SKIN_SOURCES[@]}"; do
+    [ -d "$src" ] || { echo "Нет $src: сначала соберите пункты наборов" >&2; exit 1; }
     for dir in "$src"/*/; do
         id=$(basename "$dir")
         case "$id" in _*|*-test-*) continue ;; esac

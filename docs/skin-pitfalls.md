@@ -194,10 +194,10 @@
 - **Константы смещений `mkx_package` и допущение `PRE_MIPS_PAD` в `mkx_texture` сверены на Треморе.** На
   Рейдене (`CHAR_Raiden_B`, `Char_Raiden_B_ScriptAssets`, `TRAIT_Raiden1-3`) чтение, сборка и игра работают
   **[игра]**. На новом герое сначала проверить round-trip: `save` без правок должен дать файл байт в байт.
-- **`install_switcher.sh` и `make_dist.sh` берут пункты только из
-  `heroes/tremor/research/real-skin/build/druza-skins/menu`.**
-  Скин нового героя не попадёт ни в игру, ни в архив, пока туда не добавить свой источник. Архив называется
-  `MKXSkins-Tremor.zip`. Основные пункты Тремора с «Металлическим» сейчас собирает `metal_tests.py --final`
+- **`install_switcher.sh` и `make_dist.sh` берут пункты только из папок меню наборов:**
+  `heroes/tremor/research/real-skin/build/druza-skins/menu` и `heroes/raiden/build/set1-skins/menu`
+  (`heroes/raiden/set1_skins.py`). Скин нового героя не попадёт ни в игру, ни в архив, пока туда не добавить
+  свой источник, в оба скрипта. Архив называется `MKXSkins.zip` (до 10.12.2026 — `MKXSkins-Tremor.zip`). Основные пункты Тремора с «Металлическим» сейчас собирает `metal_tests.py --final`
   поверх `druza_skins.py`: переустановка из `druza-skins/menu` сотрёт металлический.
 - **Игра запущена?** `pgrep -f 'MK10\.exe'`. `inject.py` и `install_switcher.sh` при запущенной игре
   отказываются работать.

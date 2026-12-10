@@ -43,7 +43,7 @@
 
 ## Релизы
 
-Архив для друзей (`tools/make_dist.sh` → `tools/dist/MKXSkins-Tremor.zip`) выкладывается в GitHub Releases.
+Архив для друзей (`tools/make_dist.sh` → `tools/dist/MKXSkins.zip`) выкладывается в GitHub Releases.
 
 - Архив собирается только из закоммиченного и запушенного состояния: перед сборкой `git status` пуст.
 - В описании релиза — полный хеш коммита, из которого собран архив (`git rev-parse HEAD`).
