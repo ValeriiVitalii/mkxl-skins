@@ -40,6 +40,9 @@ from slots import tangent_frames  # noqa: E402
 
 ORIG = os.path.join(ROOT, 'backup', 'CHAR_Raiden_B.xxx')
 CHAR = 'CHAR_Raiden_B.xxx'
+# второй пакет набора: шляпа третьей вариации (Повелитель бурь) лежит не в костюме, а в общих ассетах Рейдена
+SCRIPT_ORIG = os.path.join(ROOT, 'backup', 'Char_Raiden_B_ScriptAssets.xxx')
+SCRIPT = 'Char_Raiden_B_ScriptAssets.xxx'
 BODY = 'Raiden_B'
 HAT = 'Raiden_B_Hat_sk'
 BUILD = os.path.join(HERE, 'build')
@@ -55,7 +58,6 @@ HAT_SOCKET = 'Hat_Attach'
 # (switcher/win/ui.cpp: строки набора — его skin.json с тем же "set", подпись строки — "palette_title").
 HERO_ID, HERO_TITLE = 'Raiden', 'Рейден'
 SET_ID, SET_TITLE = 'raiden-gear-set1-tests', 'Набор 1 — тест вещей'
-PATCH = 'CHAR_Raiden_B.patch'
 
 # Видимость с 44 ракурсов (как в разведке): кадр 300 × 300 см вокруг точки на высоте 110 см
 VIS_SIZE = 900                  # точек
@@ -93,9 +95,14 @@ def _package(pkg):
     return pkg if isinstance(pkg, Package) else Package.load(os.fspath(pkg))
 
 
+def _orig_package(orig=ORIG):
+    return _load_orig(os.path.abspath(orig))
+
+
+# ключ кэша — полный путь: иначе вызовы () и (ORIG,) держали бы в памяти две копии пакета
 @functools.lru_cache(maxsize=None)
-def _orig_package():
-    return Package.load(ORIG)
+def _load_orig(path):
+    return Package.load(path)
 
 
 @functools.lru_cache(maxsize=None)
@@ -103,10 +110,10 @@ def _orig_sha():
     return hashlib.sha256(_read(ORIG)).hexdigest()
 
 
-def save_package(pkg, out):
-    """Пакет того же размера, что оригинал: игра сверяет размер файла с X64TOC.txt."""
+def save_package(pkg, out, orig=ORIG):
+    """Пакет того же размера, что оригинал orig: игра сверяет размер файла с X64TOC.txt."""
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    pkg.save(out, target_size=os.path.getsize(ORIG))
+    pkg.save(out, target_size=os.path.getsize(orig))
     return out
 
 
@@ -933,34 +940,38 @@ def startup_checked_ranges(data):
     return out
 
 
-def startup_hash_ok(path_or_bytes):
-    """Пройдёт ли файл проверку игры при запуске так же, как оригинал ORIG: тот же размер и тот же хеш окон."""
+def startup_hash_ok(path_or_bytes, orig=ORIG):
+    """Пройдёт ли файл проверку игры при запуске так же, как оригинал orig: тот же размер и тот же хеш окон."""
     data = path_or_bytes if isinstance(path_or_bytes, (bytes, bytearray)) else _read(path_or_bytes)
-    return len(data) == os.path.getsize(ORIG) and startup_hash(data) == _orig_startup_hash()
+    return len(data) == os.path.getsize(orig) and startup_hash(data) == _orig_startup_hash(orig)
+
+
+def _orig_startup_hash(orig=ORIG):
+    return _startup_hash_of(os.path.abspath(orig))
 
 
 @functools.lru_cache(maxsize=None)
-def _orig_startup_hash():
-    return startup_hash(_read(ORIG))
+def _startup_hash_of(path):
+    return startup_hash(_read(path))
 
 
-def assert_package_ok(built, base, allowed=ALLOWED):
+def assert_package_ok(built, base, allowed=ALLOWED, orig=ORIG, meshes=(BODY, HAT)):
     """Пакет built — допустимая правка base: тот же размер файла и хеш окон, которые игра сверяет при запуске
-    (startup_hash_ok), сводка и таблицы как у base и оригинала,
-    счётчики и раскладка обоих мешей те же, изменились только объекты из allowed. Иначе AssertionError.
+    (startup_hash_ok), сводка и таблицы как у base и оригинала orig,
+    счётчики и раскладка мешей meshes те же, изменились только объекты из allowed. Иначе AssertionError.
     Возвращает множество изменённых объектов."""
-    size = os.path.getsize(ORIG)
+    size = os.path.getsize(orig)
     for path in (built, base):
         if os.path.getsize(path) != size:
             raise AssertionError(f'{path}: {os.path.getsize(path)} байт, а оригинал {size}')
-    if not startup_hash_ok(built):
+    if not startup_hash_ok(built, orig):
         raise AssertionError(f'{built}: {STARTUP_HASH_ERROR}')
-    b, a, o = Package.load(built), Package.load(base), _orig_package()
+    b, a, o = Package.load(built), Package.load(base), _orig_package(orig)
     if tables(b) != tables(a) or tables(b) != tables(o):
         raise AssertionError(f'{built}: изменены сводка или таблицы имён, импортов, экспортов — игра не запустится')
     if len(b.data) != len(a.data):
         raise AssertionError(f'{built}: распакованные данные другой длины')
-    for name in (BODY, HAT):
+    for name in meshes:
         try:
             got = _mesh_counts(b, name)
         except Exception as exc:                     # noqa: BLE001 — любая ошибка разбора и есть провал
@@ -1010,13 +1021,36 @@ def _mesh_errors(e):
     return errs
 
 
-def structure_errors(pkg):
-    """Что в мешах тела и шляпы может уронить игру, а assert_package_ok не видит: вершины треугольников вне чанка
-    своей секции, кости вне карты костей чанка (и лишние влияния), ссылки соседства на несуществующие вершины,
-    NaN и Inf в положениях и развёртках, расхождение второй копии развёрток с первой. -> список ошибок."""
+def _bounds_offset(edit):
+    return next(s for s in edit.mesh.tags if s.name == 'Bounds').value
+
+
+def mesh_bounds(edit):
+    """Коробка свойства Bounds меша: (низ, верх), см."""
+    v = np.array(struct.unpack_from('<6f', edit.pkg.data, _bounds_offset(edit)), 'f8')
+    return v[:3] - v[3:], v[:3] + v[3:]
+
+
+def bounds_radius(edit):
+    """Радиус сферы из свойства Bounds меша, см."""
+    return struct.unpack_from('<f', edit.pkg.data, _bounds_offset(edit) + 24)[0]
+
+
+def set_bounds(edit, lo, hi):
+    """Пишет в Bounds меша коробку (низ, верх), см, и сферу — как в оригинале, радиусом в полудиагональ."""
+    lo, hi = np.asarray(lo, 'f8'), np.asarray(hi, 'f8')
+    o, e = (lo + hi) / 2, (hi - lo) / 2
+    struct.pack_into('<7f', edit.pkg.data, _bounds_offset(edit), *o, *e, float(np.linalg.norm(e)))
+
+
+def structure_errors(pkg, meshes=(BODY, HAT)):
+    """Что в мешах meshes (по умолчанию тело и шляпа) может уронить игру, а assert_package_ok не видит: вершины
+    треугольников вне чанка своей секции, кости вне карты костей чанка (и лишние влияния), ссылки соседства на
+    несуществующие вершины, NaN и Inf в положениях и развёртках, расхождение второй копии развёрток с первой.
+    -> список ошибок."""
     p = _package(pkg)
     errs = []
-    for name in (BODY, HAT):
+    for name in meshes:
         try:
             e = Edit.load(p, name)      # сама проверяет обе копии развёрток и начало строк соседства
         except ValueError as exc:
@@ -1104,9 +1138,12 @@ def _pose_deltas(names, parents, T0, pose):
 
 class Model:
     """Тело и шляпа на голове из пакета для рендера: позиции и нормали в см (поза привязки), развёртка,
-    текстура Raiden_B_DIFF. bones — положения костей в позе привязки по именам."""
+    текстура Raiden_B_DIFF. bones — положения костей в позе привязки по именам.
 
-    def __init__(self, path=ORIG):
+    hat — другая шляпа на том же сокете Hat_Attach: (пакет, меш, текстура), например шляпа Повелителя бурь из
+    Char_Raiden_B_ScriptAssets; рисуется своей текстурой htex."""
+
+    def __init__(self, path=ORIG, hat=None):
         self.pkg = _package(path)
         self.mesh = read_mesh(self.pkg, BODY)
         self.s = read_streams(self.pkg, self.mesh)
@@ -1119,8 +1156,9 @@ class Model:
         self.names, self.parents, q, t = mesh_skeleton(self.pkg, self.mesh)
         self.bones = world_bones(self.names, self.parents, q, t)[0]
         self.T0 = np.array([self.bones[b] for b in self.names])
-        hm = read_mesh(self.pkg, HAT)
-        hs = read_streams(self.pkg, hm)
+        hpkg, hname = (_package(hat[0]), hat[1]) if hat else (self.pkg, HAT)
+        hm = read_mesh(hpkg, hname)
+        hs = read_streams(hpkg, hm)
         self.hat_bone, R, tt = hat_socket(self.pkg)
         with np.errstate(all='ignore'):    # ложные предупреждения matmul, см. _compute_visibility
             self.HP = hs['positions'].astype('f8') @ R.T + tt
@@ -1130,6 +1168,12 @@ class Model:
         tex = read_textures(self.pkg, ['Raiden_B_DIFF', EYES_TEXTURE])
         self.tex = tex['Raiden_B_DIFF'].convert('RGB')
         self.eyes = tex[EYES_TEXTURE].convert('RGB')
+        self._htex = read_textures(hpkg, [hat[2]])[hat[2]].convert('RGB') if hat else None
+
+    @property
+    def htex(self):
+        # без своей шляпы — текущая tex: gear_wraps.Shots подменяет её на вид relief или p2, и шляпа идёт следом
+        return self._htex if self._htex is not None else self.tex
 
     def posed(self, pose):
         """(P, N, HP, HN) в позе pose: {кость: угол в градусах} для LeftArm/RightArm, *ForeArm, *UpLeg, *Leg
@@ -1165,7 +1209,7 @@ class Model:
                 rows = self.tris[sec.base_index // 3:sec.base_index // 3 + sec.triangles]
                 c.draw(P, N, rows, UV, self.eyes if 'Eyes' in name else self.tex)
             if hat:
-                c.draw(HP.astype('f4'), HN.astype('f4'), self.htris, self.HUV.astype('f4'), self.tex)
+                c.draw(HP.astype('f4'), HN.astype('f4'), self.htris, self.HUV.astype('f4'), self.htex)
         return c.image().resize(size, Image.LANCZOS)
 
 
@@ -1178,31 +1222,41 @@ def sheet(cells, cols, path, title=None):
 
 # --- пункт меню ---
 
-def pack_item(out_dir, skin_id, title, char_path, palette=None, palette_title=None):
-    """Папка пункта переключателя (skin.json формата 1) с патчем CHAR_Raiden_B.xxx от оригинала к char_path.
-
-    Пункт входит в набор SET_ID; palette и palette_title — его строка в наборе (по умолчанию skin_id и title).
-    Перед записью: размер и хеш окон проверки при запуске как у оригинала, сводка и таблицы те же, патч
-    воспроизводит файл."""
-    orig, res = _read(ORIG), _read(char_path)
+def _package_entry(orig_path, built_path):
+    """Патч пакета built_path от оригинала orig_path и запись для skin.json. Перед этим: размер и хеш окон
+    проверки при запуске как у оригинала, сводка и таблицы те же, патч воспроизводит файл."""
+    orig, res = _read(orig_path), _read(built_path)
     if len(res) != len(orig):
-        raise ValueError(f'{char_path}: {len(res)} байт, а оригинал {len(orig)}')
-    if not startup_hash_ok(res):
-        raise ValueError(f'{char_path}: {STARTUP_HASH_ERROR}')
-    if tables(char_path) != tables(_orig_package()):
-        raise ValueError(f'{char_path}: изменены сводка или таблицы имён, импортов, экспортов — '
+        raise ValueError(f'{built_path}: {len(res)} байт, а оригинал {len(orig)}')
+    if not startup_hash_ok(res, orig_path):
+        raise ValueError(f'{built_path}: {STARTUP_HASH_ERROR}')
+    if tables(built_path) != tables(_orig_package(orig_path)):
+        raise ValueError(f'{built_path}: изменены сводка или таблицы имён, импортов, экспортов — '
                          'с таким пакетом игра не запустится')
     patch = skinpatch.make_patch(orig, res)
     if skinpatch.apply_patch(orig, patch) != res:
-        raise ValueError('патч не воспроизводит собранный файл')
+        raise ValueError(f'{built_path}: патч не воспроизводит собранный файл')
+    name = os.path.splitext(os.path.basename(orig_path))[0] + '.patch'
+    return patch, {'size': len(orig), 'original_sha256': hashlib.sha256(orig).hexdigest(),
+                   'result_sha256': hashlib.sha256(res).hexdigest(), 'patch': name}
+
+
+def pack_item(out_dir, skin_id, title, char_path, palette=None, palette_title=None, more=()):
+    """Папка пункта переключателя (skin.json формата 1) с патчем CHAR_Raiden_B.xxx от оригинала к char_path и
+    патчами пакетов more — пар (оригинал, собранный пакет), например (SCRIPT_ORIG, ...).
+
+    Пункт входит в набор SET_ID; palette и palette_title — его строка в наборе (по умолчанию skin_id и title).
+    Каждый пакет проверяется до записи (_package_entry): не прошёл хоть один — папка не пишется."""
+    entries = [(CHAR, _package_entry(ORIG, char_path))]
+    entries += [(os.path.basename(o), _package_entry(o, b)) for o, b in more]
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, PATCH), 'wb') as f:
-        f.write(patch)
+    for _, (patch, info) in entries:
+        with open(os.path.join(out_dir, info['patch']), 'wb') as f:
+            f.write(patch)
     meta = {'format': 1, 'id': skin_id, 'title': title, 'hero_id': HERO_ID, 'hero_title': HERO_TITLE,
             'set': SET_ID, 'set_title': SET_TITLE,
             'palette': palette or skin_id, 'palette_title': palette_title or title,
-            'packages': {CHAR: {'size': len(orig), 'original_sha256': hashlib.sha256(orig).hexdigest(),
-                                'result_sha256': hashlib.sha256(res).hexdigest(), 'patch': PATCH}}}
+            'packages': {name: info for name, (_, info) in entries}}
     # skin.json — последним и целиком: переключатель читает папку, как только в ней появляется описание
     tmp = os.path.join(out_dir, '.skin.json.tmp')
     with open(tmp, 'w', encoding='utf-8') as f:

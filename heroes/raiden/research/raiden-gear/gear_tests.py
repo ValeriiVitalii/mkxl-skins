@@ -4,11 +4,14 @@
 шляпой, а запасной слой в игре у второго игрока красный.
 
 Пункт — слои «пакет -> пакет» по очереди от оригинала; промежуточные пакеты лежат в build/steps/<ключ>/<n>-<слой>/,
-папка переключателя — build/menu/raiden-gear-<ключ>/ (gear_lib.pack_item), только для ключей MENU.
+папка переключателя — build/menu/raiden-gear-<ключ>/ (gear_lib.pack_item), только для ключей MENU. У «all» с 10.12.2026
+второй пакет — Char_Raiden_B_ScriptAssets.xxx с белыми талисманами на шляпе Повелителя бурь (gear_ofuda3): его слои —
+SCRIPT_ITEMS, пакеты — в build/script-steps/<ключ>/, отдаёт его script_package. build_steps по-прежнему отдаёт только
+CHAR_Raiden_B.xxx (на него опирается сборка расцветок).
 
 Запуск: ../../../../.venv/bin/python gear_tests.py [ключи]  ->  сборки в build/steps/ (без ключей — все), пункт меню для all, маски вещей из
 отдельных пунктов — в build/masks/ (только отсюда: сборки из тестов пишут маску рядом со своим пакетом), при сборке
-«all» ещё общий лист img/set1_all_build.jpg. Папки raiden-gear-* в build/menu/, которых нет в MENU, удаляются
+«all» ещё общий лист img/set1_all_build.jpg и лист шляпы Повелителя бурь img/set1_trait3_ofuda_build.jpg. Папки raiden-gear-* в build/menu/, которых нет в MENU, удаляются
 """
 import os
 import shutil
@@ -22,6 +25,7 @@ import gear_bracers
 import gear_hat as gh
 import gear_lib as gl
 import gear_ofuda
+import gear_ofuda3
 import gear_pads
 import gear_scorch
 import gear_shins
@@ -44,6 +48,9 @@ ITEMS = {
     'all': ('весь набор', tuple((k, MODULES[k].build) for k in SET)),
 }
 MENU = ('all',)
+# слои второго пакета пункта (Char_Raiden_B_ScriptAssets.xxx); у пунктов без записи второго пакета нет
+SCRIPT_ITEMS = {'all': (('ofuda3', gear_ofuda3.build),)}
+SCRIPT_MESHES = (gear_ofuda3.HAT,)
 
 # Маски вещей могут делить только кайму разгона краски в пустое место атласа шириной не больше блока BC7
 BLEED_TOLERANCE = 4         # точек атласа 2048
@@ -72,7 +79,6 @@ FULL = dict(center=(0, 0, 112), scale=3.4)  # см, точек на см: от �
 UPPER = dict(center=(0, 0, 165), scale=6.0)
 HAT_CLOSE = dict(center=(-6, 6, 200), scale=11.0)
 P1 = dict(yaw=gh.P1_VIEW['yaw'], pitch=gh.P1_VIEW['pitch'])
-BACK_RIGHT = -3 * np.pi / 4
 
 
 def item_id(key):
@@ -83,21 +89,21 @@ def item_title(key):
     return TITLE_PREFIX + ITEMS[key][0]
 
 
-def build_layers(layers, steps, base=gl.ORIG):
-    """Слои по очереди от base; пакет слоя n — <steps>/<n>-<имя>/CHAR_Raiden_B.xxx. Возвращает последний пакет."""
+def build_layers(layers, steps, base=gl.ORIG, file=gl.CHAR):
+    """Слои по очереди от base; пакет слоя n — <steps>/<n>-<имя>/<file>. Возвращает последний пакет."""
     if os.path.isdir(steps):
         shutil.rmtree(steps)
     cur = base
     for n, (name, fn) in enumerate(layers, 1):
-        cur = fn(os.path.join(steps, f'{n}-{name}', gl.CHAR), cur)
+        cur = fn(os.path.join(steps, f'{n}-{name}', file), cur)
     return cur
 
 
-def final_package(key, root=gl.BUILD):
-    """Пакет последнего слоя пункта в <root>/steps/<ключ>/."""
-    steps = os.path.join(root, 'steps', key)
+def final_package(key, root=gl.BUILD, sub='steps', file=gl.CHAR):
+    """Пакет file последнего слоя пункта в <root>/<sub>/<ключ>/."""
+    steps = os.path.join(root, sub, key)
     last = max(os.listdir(steps), key=lambda d: int(d.split('-', 1)[0]))
-    return os.path.join(steps, last, gl.CHAR)
+    return os.path.join(steps, last, file)
 
 
 def build_steps(key, root=gl.BUILD, base=gl.ORIG):
@@ -110,14 +116,34 @@ def build_steps(key, root=gl.BUILD, base=gl.ORIG):
     return built
 
 
+def final_script_package(key, root=gl.BUILD):
+    """Второй пакет пункта (последний слой в <root>/script-steps/<ключ>/)."""
+    return final_package(key, root, 'script-steps', gl.SCRIPT)
+
+
+def script_package(key='all', root=gl.BUILD, base=gl.SCRIPT_ORIG):
+    """Второй пакет пункта: Char_Raiden_B_ScriptAssets.xxx со слоями SCRIPT_ITEMS[key] от base, в
+    <root>/script-steps/<ключ>/, с проверкой меша шляпы. Возвращает путь к пакету; у пункта без второго пакета — None."""
+    if key not in SCRIPT_ITEMS:
+        return None
+    built = build_layers(SCRIPT_ITEMS[key], os.path.join(root, 'script-steps', key), base, gl.SCRIPT)
+    errs = gl.structure_errors(built, SCRIPT_MESHES)
+    if errs:
+        raise ValueError(f'{built}: меш испорчен, пункт не собран: ' + '; '.join(errs))
+    return built
+
+
 def build_item(key, root=gl.BUILD, base=gl.ORIG):
-    """Пункт переключателя <root>/menu/raiden-gear-<ключ>/ из слоёв пункта. Возвращает папку пункта."""
+    """Пункт переключателя <root>/menu/raiden-gear-<ключ>/ из слоёв пункта (и второго пакета, если он есть).
+    Возвращает папку пункта."""
     built = build_steps(key, root, base)
+    script = script_package(key, root)
     out = os.path.join(root, 'menu', item_id(key))
     # старый пункт убирается только после удачной сборки: при ошибке в меню не останется полупустой папки
     if os.path.isdir(out):
         shutil.rmtree(out)
-    gl.pack_item(out, item_id(key), item_title(key), built)
+    more = [(gl.SCRIPT_ORIG, script)] if script else []
+    gl.pack_item(out, item_id(key), item_title(key), built, more=more)
     return out
 
 
@@ -170,7 +196,7 @@ def render_sheet(base, built, path=SHEET):
              ('руки вверх', dict(yaw=0.35, center=(0, 0, 125), scale=3.1, pose=gl.POSES['arms_up'])),
              ('руки вниз', dict(yaw=0.35, pose=gl.POSES['arms_down'])),
              ('сгиб локтей и коленей', dict(yaw=0.9, pose=gl.POSES['bend'])),
-             ('шляпа сзади справа', dict(yaw=BACK_RIGHT, **HAT_CLOSE)),
+             ('шляпа сзади справа', dict(yaw=gh.BACK_RIGHT, **HAT_CLOSE)),
              ('сбоку (справа)', dict(yaw=-np.pi / 2))]
     cells += [(_shot(b, **kw), f'После: {label}') for label, kw in after]
     title = 'Набор 1 «Страж грозы»: весь набор (пункт all), до / после; кадры отражены — как в игре'
@@ -206,6 +232,8 @@ def main(keys):
         print('маски:', ', '.join(publish_masks(own)))
     if 'all' in keys:
         print(f"лист: {render_sheet(gl.ORIG, final_package('all'))}")
+        print('лист шляпы Повелителя бурь: ' + gear_ofuda3.render_sheet(
+            gl.SCRIPT_ORIG, final_script_package('all'), body_before=gl.ORIG, body_after=final_package('all')))
 
 
 if __name__ == '__main__':

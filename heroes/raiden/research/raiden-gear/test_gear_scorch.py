@@ -308,7 +308,7 @@ def test_inside_bounds(which, built, on_ofuda, orig):
     """Все вершины шляпы — внутри исходной коробки Bounds (кроме талисманов: они висят ниже неё с задачи 5)."""
     out = built if which == 'orig' else on_ofuda[1]
     e = gl.Edit.load(out, gl.HAT)
-    lo, hi = gs.mesh_bounds(orig)
+    lo, hi = gl.mesh_bounds(orig)
     keep = np.ones(len(e.P), bool)
     if which == 'ofuda':
         keep[go.apply(gl.Edit.load(Package.load(gl.ORIG), gl.HAT), orig).rest.placed_verts] = False

@@ -733,6 +733,22 @@ def test_pose_shot_differs(model):
     assert (np.abs(a - b).sum(-1) > 30).mean() > 0.02
 
 
+def test_own_hat_follows_body_texture(model):
+    """Без своей шляпы она рисуется текущей tex: gear_wraps.Shots подменяет tex на вид relief или p2."""
+    tex = model.tex
+    try:
+        model.tex = Image.new('RGB', tex.size, (0, 255, 0))
+        assert model.htex is model.tex
+    finally:
+        model.tex = tex
+    assert model.htex is tex
+
+
+def test_orig_package_loaded_once():
+    assert gl._orig_package() is gl._orig_package(gl.ORIG)
+    assert gl._orig_package(os.path.relpath(gl.ORIG)) is gl._orig_package()
+
+
 def test_sheet(model, tmp_path):
     img = Image.new('RGB', (40, 60), (90, 0, 0))
     path = gl.sheet([(img, 'а'), (img, 'б'), (img, 'в')], 2, str(tmp_path / 's' / 'x.jpg'), 'Лист')

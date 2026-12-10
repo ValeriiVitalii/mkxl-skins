@@ -16,7 +16,6 @@
 """
 import functools
 import os
-import struct
 from dataclasses import dataclass
 
 import numpy as np
@@ -373,14 +372,6 @@ def shell_verts(orig):
     return np.unique(orig.tris[gh.frame(orig).shell])
 
 
-def mesh_bounds(edit):
-    """Коробка свойства Bounds меша: (низ, верх), см."""
-    tag = next(s for s in edit.mesh.tags if s.name == 'Bounds')
-    o = np.array(struct.unpack_from('<3f', edit.pkg.data, tag.value), 'f8')
-    ext = np.array(struct.unpack_from('<3f', edit.pkg.data, tag.value + 12), 'f8')
-    return o - ext, o + ext
-
-
 def _rotations(a, b):
     """Повороты, переводящие единичные векторы a в b (по кратчайшей дуге), n × 3 × 3."""
     v = np.cross(a, b)
@@ -445,7 +436,7 @@ def sculpt(edit, orig):
     lo, hi = keep_sector()
     if ((az > lo) & (az < hi)).any():
         raise ValueError('лепка края задевает сектор талисманов')
-    blo, bhi = mesh_bounds(orig)
+    blo, bhi = gl.mesh_bounds(orig)
     if (new < blo).any() or (new > bhi).any():
         raise ValueError('лепка края выводит вершины за коробку Bounds шляпы')
     edit.P[moved] = new

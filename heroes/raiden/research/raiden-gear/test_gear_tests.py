@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 import gear_lib as gl
+import gear_ofuda3 as g3
 import gear_tests as gt
 import mkx_texture
 import skinpatch
@@ -24,6 +25,9 @@ TITLES = {
     'all': 'весь набор',
 }
 MESH_KEYS = ('P', 'T', 'SK', 'UV', 'PM', 'tris', 'adj')
+# пакеты пункта: имя файла -> (оригинал, разрешённые объекты, меши)
+PACKAGES = {gl.CHAR: (gl.ORIG, gl.ALLOWED, (gl.BODY, gl.HAT)),
+            gl.SCRIPT: (gl.SCRIPT_ORIG, g3.ALLOWED, (g3.HAT,))}
 
 
 def _read(path):
@@ -130,12 +134,29 @@ def test_skin_json_and_patch(key, root, items):
     assert meta['hero_id'] == 'Raiden'
     assert meta['set'] == gl.SET_ID and meta['set_title'] == gl.SET_TITLE
     assert meta['palette'] == meta['id'] and meta['palette_title'] == title
-    pk = meta['packages'][gl.CHAR]
-    orig = _read(gl.ORIG)
-    assert pk['size'] == len(orig) and pk['original_sha256'] == _sha(orig)
-    res = skinpatch.apply_patch(orig, _read(os.path.join(path, pk['patch'])))
-    assert _sha(res) == pk['result_sha256']
-    assert _read(gt.final_package(key, root)) == res
+    want = {gl.CHAR: gt.final_package(key, root)}
+    if key in gt.SCRIPT_ITEMS:
+        want[gl.SCRIPT] = gt.final_script_package(key, root)
+    assert sorted(meta['packages']) == sorted(want)
+    assert sorted(os.listdir(path)) == sorted(['skin.json'] + [p['patch'] for p in meta['packages'].values()])
+    for name, built in want.items():
+        pk = meta['packages'][name]
+        orig = _read(PACKAGES[name][0])
+        assert pk['patch'] == os.path.splitext(name)[0] + '.patch'
+        assert pk['size'] == len(orig) and pk['original_sha256'] == _sha(orig)
+        res = skinpatch.apply_patch(orig, _read(os.path.join(path, pk['patch'])))
+        assert _sha(res) == pk['result_sha256']
+        assert _read(built) == res
+
+
+def test_second_package_contract(root, items):
+    """build_steps('all') по-прежнему отдаёт CHAR_Raiden_B.xxx (его ждёт сборка расцветок), второй пакет — отдельной
+    функцией script_package; у отдельных вещей второго пакета нет."""
+    assert list(gt.SCRIPT_ITEMS) == ['all']
+    assert [name for name, _ in gt.SCRIPT_ITEMS['all']] == ['ofuda3']
+    assert os.path.basename(gt.final_package('all', root)) == gl.CHAR
+    assert os.path.basename(gt.final_script_package('all', root)) == gl.SCRIPT
+    assert gt.script_package('pads', root) is None
 
 
 def _erode(mask, n):
@@ -166,7 +187,10 @@ def test_item_masks_disjoint(root, items):
 
 def test_all_package_ok(root, items):
     changed = gl.assert_package_ok(gt.final_package('all', root), gl.ORIG)
-    assert changed == {gl.BODY, gl.HAT, 'Raiden_B_DIFF', 'Raiden_B_Norm'}
+    assert changed == {gl.BODY, gl.HAT, 'Raiden_B_DIFF', 'Raiden_B_Norm', 'Raiden_B_Pmsk'}
+    changed = gl.assert_package_ok(gt.final_script_package('all', root), gl.SCRIPT_ORIG, g3.ALLOWED,
+                                   gl.SCRIPT_ORIG, (g3.HAT,))
+    assert changed == set(g3.ALLOWED)
 
 
 def _covered(size):
@@ -311,7 +335,15 @@ def test_packages_structure(root, items, reverse_all):
                              for key in gt.ITEMS for d in os.listdir(os.path.join(root, 'steps', key))]
     assert len(paths) == 1 + sum(len(layers) for _, layers in gt.ITEMS.values())
     bad = {p: errs for p in paths for errs in [gl.structure_errors(p)] if errs}
+    script = _script_steps(root)
+    assert len(script) == sum(len(layers) for layers in gt.SCRIPT_ITEMS.values())
+    bad.update({p: errs for p in script for errs in [gl.structure_errors(p, (g3.HAT,))] if errs})
     assert not bad, bad
+
+
+def _script_steps(root):
+    return [os.path.join(root, 'script-steps', key, d, gl.SCRIPT)
+            for key in gt.SCRIPT_ITEMS for d in os.listdir(os.path.join(root, 'script-steps', key))]
 
 
 def test_startup_hash(root, items, reverse_all):
@@ -320,32 +352,40 @@ def test_startup_hash(root, items, reverse_all):
     paths = [reverse_all] + [os.path.join(root, 'steps', key, d, gl.CHAR)
                              for key in gt.ITEMS for d in os.listdir(os.path.join(root, 'steps', key))]
     bad = [p for p in paths if not gl.startup_hash_ok(p)]
+    bad += [p for p in _script_steps(root) if not gl.startup_hash_ok(p, gl.SCRIPT_ORIG)]
     assert not bad, bad
 
 
 @pytest.mark.parametrize('key', gt.MENU)
 def test_delivered_menu_folder(key, tmp_path):
-    """Сданная папка build/menu/raiden-gear-<ключ>: skin.json и патч дают из оригинала целый пакет, который сам
-    описывает skin.json. Папки нет — проверять нечего."""
+    """Сданная папка build/menu/raiden-gear-<ключ>: skin.json и патчи дают из оригиналов целые пакеты, которые сам
+    описывает skin.json, — у «all» оба: CHAR_Raiden_B и Char_Raiden_B_ScriptAssets. Каждый — того же размера, с тем
+    же хешем запуска, с теми же таблицами, меняет только разрешённые объекты, меши целы. Папки нет — проверять нечего."""
     path = os.path.join(gl.BUILD, 'menu', f'raiden-gear-{key}')
     if not os.path.isdir(path):
         pytest.skip(f'{path}: пункт не собран')
-    assert sorted(os.listdir(path)) == sorted(['skin.json', gl.PATCH])
     with open(os.path.join(path, 'skin.json'), encoding='utf-8') as f:
         meta = json.load(f)
     assert meta['format'] == 1 and meta['id'] == f'raiden-gear-{key}' and meta['hero_id'] == 'Raiden'
     assert meta['title'] == f'Рейден — тест: {TITLES[key]}'
     assert meta['set'] == gl.SET_ID and meta['palette'] == meta['id']
-    pk = meta['packages'][gl.CHAR]
-    orig = _read(gl.ORIG)
-    assert pk['patch'] == gl.PATCH and pk['size'] == len(orig) and pk['original_sha256'] == _sha(orig)
-    res = skinpatch.apply_patch(orig, _read(os.path.join(path, gl.PATCH)))
-    assert len(res) == len(orig) and _sha(res) == pk['result_sha256']
-    assert gl.startup_hash_ok(res)
-    out = tmp_path / gl.CHAR
-    out.write_bytes(res)
-    gl.assert_package_ok(str(out), gl.ORIG)
-    assert gl.structure_errors(str(out)) == []
+    names = [gl.CHAR] + ([gl.SCRIPT] if key in gt.SCRIPT_ITEMS else [])
+    assert sorted(meta['packages']) == sorted(names)
+    patches = [os.path.splitext(n)[0] + '.patch' for n in names]
+    assert sorted(os.listdir(path)) == sorted(['skin.json'] + patches)
+    for name, patch in zip(names, patches):
+        orig_path, allowed, meshes = PACKAGES[name]
+        pk = meta['packages'][name]
+        orig = _read(orig_path)
+        assert pk['patch'] == patch and pk['size'] == len(orig) and pk['original_sha256'] == _sha(orig)
+        res = skinpatch.apply_patch(orig, _read(os.path.join(path, patch)))
+        assert len(res) == len(orig) and _sha(res) == pk['result_sha256']
+        assert gl.startup_hash_ok(res, orig_path)
+        out = tmp_path / name
+        out.write_bytes(res)
+        changed = gl.assert_package_ok(str(out), orig_path, allowed, orig_path, meshes)
+        assert changed and changed <= set(allowed)
+        assert gl.structure_errors(str(out), meshes) == []
 
 
 def test_unknown_key_raises(root):

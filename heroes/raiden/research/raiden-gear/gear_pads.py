@@ -4,7 +4,12 @@
 поднимается наружу тремя продольными рядами: средний ряд поверх руки выше боковых. Сетка редкая (кольца через
 3 см, по кругу через 20°), поэтому лепка — только ступеньки 0,5–1 см, а ряды, шнуровка, кант и тень под краем
 нарисованы в Raiden_B_DIFF и Raiden_B_Norm по месту на модели. Привязка к костям не меняется: наплечник гнётся
-вместе с рукавом. Pmsk не трогается: под плечами он одинаковый у всей ткани рубахи (127, 0, 255, 0).
+вместе с рукавом.
+
+Pmsk под плечами одинаковый у всей ткани рубахи (127, 0, 255, 0). Проба 10.12.2026 (решение пользователя): под
+наплечниками B = 0, как у обмоток, остальные каналы те же. Похоже, B выбирает слой оттенка: у кимоно B = 255, и родной
+Option красит его через ALTERNATE, у обмоток B = 0 — через PRIMARY. Если так, оттенок кимоно на наплечники больше не
+ложится, и расцветки смогут дать им свой цвет через PRIMARY у RA_B1_Cloth1(_AP_)_MIC. В игре не проверено.
 
 Развёртка: рукав у обеих рук смотрит в одни и те же точки атласа (зеркально), грудь и спина у плеч — у каждой
 стороны свои. Краска считается по месту в осях руки, симметричных для двух сторон, поэтому на общем участке обе
@@ -33,7 +38,7 @@ OUT = os.path.join(gl.BUILD, 'items', KEY, gl.CHAR)
 SHEET = os.path.join(gl.IMG, f'set1_{KEY}_build.jpg')
 MASK = os.path.join(os.path.dirname(OUT), f'{KEY}.png')
 DIFF, NORM, PMSK = gl.TEXTURES
-ALLOWED = (gl.BODY, DIFF, NORM)
+ALLOWED = (gl.BODY, DIFF, NORM, PMSK)
 
 SECTION = 0
 SIDES = ('Left', 'Right')
@@ -83,6 +88,7 @@ TRIM_H = 0.22         # валик канта
 STITCH_H = 0.07       # стежок
 EDGE_DROP, EDGE_OUT = 0.45, 0.3       # обрыв края наплечника к ткани и его ширина снаружи края
 BLEED_PX = 8          # разгон краски в пустое место атласа; на атлас 2048, для 4096 вдвое
+LAYER_CHANNEL = 2     # Pmsk.B: под наплечниками 0 — слой PRIMARY (проба, см. в начале модуля)
 
 
 def _unit(a):
@@ -508,6 +514,23 @@ def paint(orig, edit, pads, diff, norm, straw, hat):
     return out[DIFF], out[NORM], masks[0] | masks[1]
 
 
+def pmsk_layer(orig, pads, pmsk, hat, mask):
+    """Новая Pmsk (2048): внутри наплечника канал LAYER_CHANNEL = 0, на краю — по доле точки внутри, с разгоном в
+    пустое место атласа, но не за маску вещи mask. Остальные каналы не меняются."""
+    a = np.asarray(pmsk.convert('RGBA')).copy()
+    S = a.shape[0]
+    f = field(orig, pads, S)
+    inside = _cover(f.e, _texel_cm(f))
+    ch = inside > 0
+    b = a[..., LAYER_CHANNEL:LAYER_CHANNEL + 1].astype('f8')
+    b[f.ys[ch], f.xs[ch], 0] *= 1 - inside[ch]
+    painted = np.zeros((S, S), bool)
+    painted[f.ys[ch], f.xs[ch]] = True
+    full = gl.bleed(b, painted, _covered(orig, hat, S), BLEED_PX) & mask
+    a[full, LAYER_CHANNEL] = np.clip(np.round(b[full, 0]), 0, 255).astype('u1')
+    return Image.fromarray(a)
+
+
 # --- сборка ------------------------------------------------------------------------------------------------------
 
 def _check_base(edit, orig, pads):
@@ -528,10 +551,11 @@ def build(out, base):
     apply(edit, pads)
     edit.write()
     hat = gl.Edit.load(pkg, gl.HAT)
-    tex = gl.read_textures(pkg, [DIFF, NORM])
+    tex = gl.read_textures(pkg, [DIFF, NORM, PMSK])
     straw = straw_color(tex[DIFF], hat)
     diff, norm, mask = paint(orig, edit, pads, tex[DIFF], tex[NORM], straw, hat)
-    gl.write_textures(pkg, {DIFF: diff, NORM: norm})
+    pmsk = pmsk_layer(orig, pads, tex[PMSK], hat, mask)
+    gl.write_textures(pkg, {DIFF: diff, NORM: norm, PMSK: pmsk})
     gl.save_package(pkg, out)
     gl.assert_package_ok(out, base, ALLOWED)
     gl.save_mask(KEY, mask, os.path.dirname(os.path.abspath(out)))

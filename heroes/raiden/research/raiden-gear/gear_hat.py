@@ -26,7 +26,7 @@ FLAT_NORMAL = (128, 128, 255)      # плоская нормаль в Raiden_B_N
 MARGIN_PX = 1.5                    # отступ развёртки детали от края острова, точек атласа 2048
 BLEED_PX = 4                       # краска разгоняется на столько точек в пустое место атласа: мелкие уровни
                                    # текстуры не подмешивают к узким полоскам тёмные щели между островами
-STOCKS = {'crest': ('top_ring',), 'ofuda': ('bridges',)}
+STOCKS = {'crest': ('top_ring',), 'ofuda': ('bridges',), 'ofuda3': ('bridges',)}   # ofuda3 — шляпа Повелителя бурь
 SKETCH = os.path.join(gl.IMG, 'set1_sheet.jpg')
 
 
@@ -153,18 +153,19 @@ class Shell:
 # --- острова развёртки и раскладка ---
 
 class Island:
-    """Связный по развёртке кусок строк rows. rect — коробка его вершин в точках атласа 2048 (u0, v0, u1, v1),
+    """Связный по развёртке кусок строк rows. rect — коробка его вершин в точках атласа atlas (u0, v0, u1, v1),
     inner — она же с отступом MARGIN_PX. «Вдоль» — длинная сторона коробки, «поперёк» — короткая."""
 
-    def __init__(self, edit, rows):
+    def __init__(self, edit, rows, atlas=ATLAS):
+        self.atlas = atlas
         self.rows = np.asarray(rows, 'i8')
         v = np.unique(edit.tris[self.rows])
-        uv = edit.UV[v, :2].astype('f8') * ATLAS
+        uv = edit.UV[v, :2].astype('f8') * atlas
         lo, hi = uv.min(0), uv.max(0)
         self.rect = (lo[0], lo[1], hi[0], hi[1])
         self.size = tuple(hi - lo)
         self.long_u = self.size[0] >= self.size[1]
-        self.mask = gl.texel_mask(edit.UV[:, :2], edit.tris[self.rows], ATLAS)
+        self.mask = gl.texel_mask(edit.UV[:, :2], edit.tris[self.rows], atlas)
         self.texels = int(self.mask.sum())
         self.inner = self._inside((lo[0] + MARGIN_PX, lo[1] + MARGIN_PX, hi[0] - MARGIN_PX, hi[1] - MARGIN_PX))
         # вторая развёртка острова — аффинная от первой (проверено тестом): новые точки ложатся в тот же участок
@@ -205,13 +206,31 @@ class Island:
         a = a0 + (a1 - a0) * np.asarray(along, 'f8')
         c = c0 + (c1 - c0) * np.asarray(across, 'f8')
         x, y = (a, c) if self.long_u else (c, a)
-        return np.stack([x, y], -1) / ATLAS
+        return np.stack([x, y], -1) / self.atlas
 
     def local(self, x, y, span):
-        """Обратное to_uv для точек атласа (x, y в точках 2048): доли along, across (без обрезки)."""
+        """Обратное to_uv для точек атласа (x, y в точках атласа): доли along, across (без обрезки)."""
         a0, a1, c0, c1 = self._axes(span)
         a, c = (x, y) if self.long_u else (y, x)
         return (np.asarray(a, 'f8') - a0) / (a1 - a0), (np.asarray(c, 'f8') - c0) / (c1 - c0)
+
+
+class RectIsland(Island):
+    """Прямоугольник rect (u0, v0, u1, v1, точки атласа atlas) в пустом месте атласа — участок под краску детали,
+    у которой своих островов нет или они слишком узкие. Вторая развёртка равна первой (как у оболочки шляпы
+    Повелителя бурь)."""
+
+    def __init__(self, rect, atlas):
+        self.atlas = atlas
+        self.rows = np.zeros(0, 'i8')
+        self.rect = self.inner = tuple(float(x) for x in rect)
+        self.size = (self.rect[2] - self.rect[0], self.rect[3] - self.rect[1])
+        self.long_u = self.size[0] >= self.size[1]
+        m = np.zeros((atlas, atlas), bool)
+        m[int(np.floor(rect[1])):int(np.ceil(rect[3])), int(np.floor(rect[0])):int(np.ceil(rect[2]))] = True
+        self.mask = m
+        self.texels = int(m.sum())
+        self._A = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])
 
 
 def _uv_groups(edit, rows):
@@ -235,9 +254,9 @@ def _uv_groups(edit, rows):
     return [np.asarray(rows)[lab == k] for k in np.unique(lab)]
 
 
-def islands(edit, rows):
+def islands(edit, rows, atlas=ATLAS):
     """Острова развёртки строк rows, крупные (по точкам атласа) первыми."""
-    out = [Island(edit, r) for r in _uv_groups(edit, np.asarray(rows, 'i8'))]
+    out = [Island(edit, r, atlas) for r in _uv_groups(edit, np.asarray(rows, 'i8'))]
     out.sort(key=lambda i: (-i.texels, i.rect[0], i.rect[1]))
     return out
 
@@ -379,6 +398,7 @@ def stroke_polygons(points, width, joints=12):
 
 # --- кадры ---
 
+BACK_RIGHT = -3 * np.pi / 4      # рад: вид сзади справа
 # Камера первого игрока: он стоит слева и смотрит вправо по экрану, к камере — правым боком (плюс Y) и чуть
 # грудью; камера на уровне груди, голова и шляпа видны немного снизу. Кадр — от груди до верха шляпы
 P1_VIEW = dict(yaw=-1.15, pitch=-0.12, center=(0, 0, 190), scale=7.0)
@@ -403,7 +423,7 @@ def hat_shot(model, yaw, pitch=0.0, center=(2, 0, 207), scale=11.0, pose=None, c
             if cut is not None:
                 rows = rows[(P[rows][:, :, 2] > cut).all(1)]
             c.draw(P, N, rows, UV, model.eyes if 'Eyes' in name else model.tex)
-        c.draw(HP.astype('f4'), HN.astype('f4'), model.htris, model.HUV.astype('f4'), model.tex)
+        c.draw(HP.astype('f4'), HN.astype('f4'), model.htris, model.HUV.astype('f4'), model.htex)
     img = c.image().resize(size, Image.LANCZOS)
     return ImageOps.mirror(img) if mirror else img
 
@@ -418,8 +438,9 @@ def sketch_cell(box, size=(560, 560)):
 
 
 def views_sheet(base, built, path, title, views, sketch_box=None, cols=4):
-    """Лист «до / после»: views — [(подпись, аргументы hat_shot)]; до и после идут парами по строкам."""
-    a, b = gl.Model(base), gl.Model(built)
+    """Лист «до / после»: views — [(подпись, аргументы hat_shot)]; до и после идут парами по строкам. base, built —
+    пакеты или готовые gl.Model."""
+    a, b = (m if isinstance(m, gl.Model) else gl.Model(m) for m in (base, built))
     cells = []
     for label, kw in views:
         cells += [(hat_shot(a, **kw), f'До: {label}'), (hat_shot(b, **kw), f'После: {label}')]

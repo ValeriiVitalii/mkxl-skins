@@ -126,7 +126,7 @@ def test_lift_profile():
 
 def test_package_ok(built):
     changed = gl.assert_package_ok(built, gl.ORIG)
-    assert changed == {gl.BODY, DIFF, NORM}      # шляпа и Pmsk не меняются
+    assert changed == {gl.BODY, DIFF, NORM, PMSK}      # шляпа не меняется
 
 
 def test_only_shoulder_vertices_move(orig, edit, pads):
@@ -260,7 +260,9 @@ def test_texels_not_shared_with_others(orig, pads, mask):
 
 
 def test_only_mask_texels_change(tex0, tex1, mask):
-    assert np.array_equal(tex0[PMSK], tex1[PMSK])
+    p = (tex0[PMSK] != tex1[PMSK]).any(-1)
+    assert (p & mask).sum() > 50000
+    assert not (p & ~_blocks(mask)).any()
     d = (tex0[DIFF] != tex1[DIFF]).any(-1)
     assert (d & mask).sum() > 50000
     assert not (d & ~_blocks(mask)).any()
@@ -283,7 +285,7 @@ def _pool(m, f):
 
 def test_bc7_blocks_change_only_under_mask(built, mask):
     a, b = Package.load(gl.ORIG), Package.load(built)
-    for name, scale in ((DIFF, 1), (NORM, 2)):
+    for name, scale in ((DIFF, 1), (NORM, 2), (PMSK, 1)):
         t = mkx_texture.read_texture(a, name)
         m = np.repeat(np.repeat(mask, scale, 0), scale, 1)
         for k, mip in enumerate(t.mips):
@@ -354,6 +356,25 @@ def test_norm_plate_smooth_features_sharp(orig, pads, tex0, tex1):
     assert np.abs(tex1[NORM][..., 3] - tex0[NORM][..., 3]).max() <= 2
 
 
+def test_pmsk_primary_layer(tex0, tex1, f2048, mask):
+    """Проба слоя: внутри наплечника Pmsk.B = 0 (у кимоно 255), на рукаве и в тени под краем — как было; остальные
+    каналы — те же с точностью до шума перекодирования блоков BC7."""
+    c = gp.LAYER_CHANNEL
+    assert c == 2
+    plate = f2048.e > 0.5
+    assert plate.sum() > 50000
+    assert (tex0[PMSK][f2048.ys[plate], f2048.xs[plate], c] > 240).all()
+    assert (tex1[PMSK][f2048.ys[plate], f2048.xs[plate], c] <= 2).all()
+    sleeve = f2048.e < -0.3
+    assert sleeve.sum() > 50000
+    old, new = tex0[PMSK][f2048.ys[sleeve], f2048.xs[sleeve]], tex1[PMSK][f2048.ys[sleeve], f2048.xs[sleeve]]
+    assert np.abs(old - new).max() <= 2
+    other = [k for k in range(4) if k != c]
+    assert np.abs(tex1[PMSK][..., other] - tex0[PMSK][..., other]).max() <= 4
+    # вне маски вещи канал не трогается (кроме шума в блоках BC7, которые маска задевает)
+    assert not ((tex1[PMSK][..., c] != tex0[PMSK][..., c]) & ~_blocks(mask)).any()
+
+
 def test_mask_saved(mask, tex0, tex1):
     assert mask.shape == (2048, 2048)
     d = (tex0[DIFF] != tex1[DIFF]).any(-1)
@@ -404,7 +425,9 @@ def test_over_other_items_any_order(layered, built):
             if mip.width >= 16:
                 assert np.array_equal(x, y), (name, mip.width)
             else:
-                assert np.abs(x - y).max() <= 8, (name, mip.width)
+                # в Pmsk наплечники роняют B на 255 у ~117 тыс. точек, а чужая вещь здесь красит Pmsk резко (200, 30,
+                # 30): общий блок уровня 8 сжимается в другом порядке с разницей до 11. Настоящие вещи Pmsk не пишут
+                assert np.abs(x - y).max() <= (16 if name == PMSK else 8), (name, mip.width)
 
 
 def test_rebuild_on_built_raises(built, tmp_path):

@@ -11,6 +11,9 @@
 по рваной границе с подпалиной выше, средняя сгорела короче — с рваным концом геометрией (зубцы), на бумаге две
 подпалины. Уголь и подпалина — цвета шляпы (gear_scorch.BURNT_RGB, SINGE_RGB).
 
+Форма и краска — функции с параметрами (радиус, длины, опалены или нет, острова и их атлас): ими же собраны белые
+талисманы на шляпе Повелителя бурь (gear_ofuda3).
+
 Запуск: ../../../../.venv/bin/python gear_ofuda.py — собирает OUT из оригинала и рисует SHEET.
 """
 import os
@@ -34,7 +37,8 @@ AZIMUTH_DEG = 118.0
 SPACING = 4.2            # см по дуге между серединами полосок
 RADIUS = 24.5            # см от оси шляпы до верхней кромки: под полями, на 2–3 см внутрь от их края
 WIDTH = 2.0              # см
-LENGTHS = (7.2, 6.3, 7.8)        # см, по эскизу 44 : 56 : 48; средняя (9 см) сгорела — до самого длинного зубца
+WHOLE_LENGTHS = (7.2, 9.0, 7.8)  # см, по эскизу 44 : 56 : 48 — несгоревшие
+LENGTHS = (7.2, 6.3, 7.8)        # см: средняя сгорела — до самого длинного зубца
 SHORT = 1                        # полоска со сгоревшим концом
 # зубцы сгоревшего конца: (поперёк, доля ширины от края c = −WIDTH/2; насколько короче LENGTHS, см)
 TEETH = ((0.0, 0.2), (0.22, 0.75), (0.47, 0.0), (0.7, 0.6), (1.0, 0.3))
@@ -105,15 +109,16 @@ def _split(isl, lengths):
     return out
 
 
-def outline(i):
+def outline(i, lengths=LENGTHS, short=SHORT):
     """Ряды вершин полоски i сверху вниз: [(s, c)] — см от верхней кромки и поперёк от середины (c растёт по
-    касательной t полоски). У сгоревшей полоски последние два ряда — корень зубцов и их концы."""
-    L = LENGTHS[i]
+    касательной t полоски). У сгоревшей полоски (short; None — сгоревшей нет) последние два ряда — корень зубцов
+    и их концы."""
+    L = lengths[i]
     side = np.array([-WIDTH / 2, WIDTH / 2])
-    if i != SHORT:
+    if i != short:
         return [(np.full(2, s), side) for s in np.linspace(0.0, L, SEGMENTS + 1)]
-    frac, short = np.array(TEETH).T
-    tips = L - short
+    frac, cut = np.array(TEETH).T
+    tips = L - cut
     root = tips.min() - TOOTH_ROOT
     c = -WIDTH / 2 + WIDTH * frac
     rows = [(np.full(2, s), side) for s in np.linspace(0.0, root, SEGMENTS)[:-1]]
@@ -142,22 +147,26 @@ def _zip_rows(up, lo):
     return out
 
 
-def shape(orig):
+def shape(orig, isl=None, lengths=LENGTHS, short=SHORT, radius=RADIUS):
+    """Полоски на шляпе orig: верхняя кромка на radius см от оси шляпы, длины lengths, сгоревшая — short. isl —
+    острова под краску лицевых и изнаночных слоёв (номера ISLAND_FRONT, ISLAND_BACK); по умолчанию — острова
+    перемычек каркаса на атласе 2048."""
     sh = gh.Shell(orig)
-    isl = gh.islands(orig, np.concatenate(gh.frame(orig).bridges))
-    spans_f, spans_b = _split(isl[ISLAND_FRONT], LENGTHS), _split(isl[ISLAND_BACK], LENGTHS)
+    if isl is None:
+        isl = gh.islands(orig, np.concatenate(gh.frame(orig).bridges))
+    spans_f, spans_b = _split(isl[ISLAND_FRONT], lengths), _split(isl[ISLAND_BACK], lengths)
     z = np.array([0.0, 0.0, 1.0])
     groups, strips, across_all = [], [], []
     base = 0
-    for i, (L, tw) in enumerate(zip(LENGTHS, TWIST_DEG)):
-        th = np.radians(AZIMUTH_DEG) + (i - 1) * SPACING / RADIUS
+    for i, (L, tw) in enumerate(zip(lengths, TWIST_DEG)):
+        th = np.radians(AZIMUTH_DEG) + (i - 1) * SPACING / radius
         o = np.array([np.cos(th), np.sin(th), 0.0])
         t = np.array([-np.sin(th), np.cos(th), 0.0])
         psi, tau = np.radians(tw), np.radians(TILT_DEG)
         o, t = np.cos(psi) * o + np.sin(psi) * t, -np.sin(psi) * o + np.cos(psi) * t
         down = -np.cos(tau) * z + np.sin(tau) * o
         nflat = np.cos(tau) * o + np.sin(tau) * z
-        rows = outline(i)
+        rows = outline(i, lengths, short)
         s = np.concatenate([r[0] for r in rows])
         cs = np.concatenate([r[1] for r in rows])
         row_of = np.concatenate([np.full(len(r[0]), k) for k, r in enumerate(rows)])
@@ -167,7 +176,7 @@ def shape(orig):
         # без высоты кромки
         grid = s[:, None] * down + (CURL * (s / L) ** 2)[:, None] * nflat + cs[:, None] * t
         # верхняя кромка — на SINK выше нижней поверхности полей под каждой вершиной кромки обоих слоёв
-        anchor = np.array([RADIUS * np.cos(th), RADIUS * np.sin(th), 0.0])
+        anchor = np.array([radius * np.cos(th), radius * np.sin(th), 0.0])
         top = row_of == 0
         need = []
         for sign in (1, -1):
@@ -207,20 +216,20 @@ def shape(orig):
     return of
 
 
-def detail(orig):
-    return shape(orig).detail
+def detail(orig, **kw):
+    return shape(orig, **kw).detail
 
 
-def apply(edit, orig):
-    """Пишет талисманы в перемычки каркаса шляпы edit (orig — шляпа оригинала)."""
-    of = shape(orig)
-    of.rest = gh.place(edit, orig, KEY, of.detail)
+def apply(edit, orig, key=KEY, **kw):
+    """Пишет талисманы в перемычки каркаса шляпы edit (orig — шляпа оригинала) из запаса key; kw — как у shape."""
+    of = shape(orig, **kw)
+    of.rest = gh.place(edit, orig, key, of.detail)
     return of
 
 
 def _marks(island, span, length):
     """Покрытие знаками 0..1 точек атласа участка span острова (по сверхвыборке): ys, xs, доля."""
-    corners = island.to_uv(np.array([0.0, 1.0]), np.array([0.0, 1.0]), span) * gh.ATLAS
+    corners = island.to_uv(np.array([0.0, 1.0]), np.array([0.0, 1.0]), span) * island.atlas
     x0, y0 = np.floor(corners.min(0)).astype(int) - 1
     x1, y1 = np.ceil(corners.max(0)).astype(int) + 1
     W, H = (x1 - x0) * MARK_SS, (y1 - y0) * MARK_SS
@@ -230,7 +239,7 @@ def _marks(island, span, length):
         cm = np.array([(c, at * length + s) for c, s in MARK])            # (вправо от середины, вниз), см
         for poly in gh.stroke_polygons(cm, MARK_WIDTH):
             poly = np.asarray(poly)
-            uv = island.to_uv(poly[:, 1] / length, 0.5 + poly[:, 0] / WIDTH, span) * gh.ATLAS
+            uv = island.to_uv(poly[:, 1] / length, 0.5 + poly[:, 0] / WIDTH, span) * island.atlas
             draw.polygon([((x - x0) * MARK_SS, (y - y0) * MARK_SS) for x, y in uv], fill=255)
     cov = np.asarray(img, 'f8').reshape(y1 - y0, MARK_SS, x1 - x0, MARK_SS).mean((1, 3)) / 255
     ys, xs = np.nonzero(cov > 0)
@@ -274,7 +283,9 @@ def _strip_texels(island, span, length, cdir):
     return ys[ok], xs[ok], a[ok] * length, (np.clip(b[ok], 0, 1) - 0.5) * WIDTH / cdir
 
 
-def _paint(rgb, of):
+def paint(rgb, of, scorched=True):
+    """Бумага с красными знаками в точках островов of (float RGB атласа островов), при scorched — уголь и
+    подпалины поверх. Возвращает маску закрашенного (точки островов)."""
     painted = np.zeros(rgb.shape[:2], bool)
     rng = np.random.default_rng(SEED)
     for k in (ISLAND_FRONT, ISLAND_BACK):
@@ -287,6 +298,8 @@ def _paint(rgb, of):
             ok = of.islands[k].mask[ys, xs]
             ys, xs, cov = ys[ok], xs[ok], cov[ok, None]
             rgb[ys, xs] = rgb[ys, xs] * (1 - cov) + np.asarray(INK_RGB, 'f8') * cov
+    if not scorched:
+        return painted
     # уголь и подпалины — поверх знаков: знаки под ними темнеют
     for i, s in enumerate(of.strips):
         for k, span, cdir in zip((ISLAND_FRONT, ISLAND_BACK), s.span, s.cdir):
@@ -313,7 +326,7 @@ def build(out, base):
     pkg, edit, orig, body = gh.load(base)
     of = apply(edit, orig)
     edit.write()
-    m = gh.paint_textures(pkg, orig, body, lambda rgb: _paint(rgb, of))
+    m = gh.paint_textures(pkg, orig, body, lambda rgb: paint(rgb, of))
     gh.save(pkg, out, base, KEY)
     gl.save_mask(KEY, m, os.path.dirname(os.path.abspath(out)))
     d = of.detail
@@ -328,17 +341,17 @@ def build(out, base):
 
 
 def render_sheet(base, built, path=SHEET):
-    back_right = -3 * np.pi / 4
     views = [('как с камеры первого игрока', gh.P1_VIEW),
-             ('сзади справа крупно', dict(yaw=back_right, center=(-14, 14, 200), scale=24.0)),
-             ('сзади справа', dict(yaw=back_right)),
+             ('сзади справа крупно', dict(yaw=gh.BACK_RIGHT, center=(-14, 14, 200), scale=24.0)),
+             ('сзади справа', dict(yaw=gh.BACK_RIGHT)),
              ('сбоку (справа)', dict(yaw=-np.pi / 2)),
              ('сзади', dict(yaw=np.pi)),
              ('спереди', dict(yaw=0.0)),
              ('снизу (тело ниже 190 см убрано)', dict(yaw=0.0, pitch=-np.pi / 2, cut=190.0)),
-             ('сгиб и наклон головы, сзади справа', dict(yaw=back_right, center=(-4, 4, 194), scale=8.0,
+             ('сгиб и наклон головы, сзади справа', dict(yaw=gh.BACK_RIGHT, center=(-4, 4, 194), scale=8.0,
                                                          pose=gh.TILT_POSE)),
-             ('руки вверх, сзади справа', dict(yaw=back_right, center=(-2, 0, 200), scale=7.0, pose=gl.POSES['arms_up'])),
+             ('руки вверх, сзади справа', dict(yaw=gh.BACK_RIGHT, center=(-2, 0, 200), scale=7.0,
+                                               pose=gl.POSES['arms_up'])),
              ('руки вниз, сбоку', dict(yaw=-np.pi / 2, center=(-2, 0, 190), scale=7.0, pose=gl.POSES['arms_down']))]
     return gh.views_sheet(base, built, path, 'Опалённые талисманы офуда (ofuda): до / после; кадры отражены — как в игре',
                           views, sketch_box=SKETCH_BOX, cols=4)

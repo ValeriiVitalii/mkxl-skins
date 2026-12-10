@@ -286,6 +286,17 @@ def test_scorch_spots(built, placed):
     assert inked > 10
 
 
+# sha256 пакета талисманов из оригинала до того, как форма и краска стали функциями с параметрами (задача 9)
+SCORCHED_SHA256 = '8d854cdcc687de24a5f33b6e18c5c97f54df619927c2cb17b36ae02c1b190155'
+
+
+def test_scorched_build_unchanged(built):
+    """Опалённые талисманы основной шляпы собираются байт в байт как до обобщения кода под белые (gear_ofuda3)."""
+    import hashlib
+    with open(built, 'rb') as f:
+        assert hashlib.sha256(f.read()).hexdigest() == SCORCHED_SHA256
+
+
 def test_deterministic(built, tmp_path):
     again = go.build(str(tmp_path / 'again' / gl.CHAR), gl.ORIG)
     with open(built, 'rb') as a, open(again, 'rb') as b:
