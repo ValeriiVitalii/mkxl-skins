@@ -12,7 +12,13 @@
 запасной — нет (ALTERNATE_Metallic 0). Под бумагой Pmsk переводит её на запасной слой: это проба, в игре не
 проверено (см. PAPER_PMSK).
 
-Запуск: ../../../../.venv/bin/python gear_ofuda3.py — собирает OUT из оригинала и рисует SHEET.
+Та же шляпа лежит копией в UI_PS_RAIDEN_SCRIPTASSETS.xxx: экран выбора бойца надевает её на превью третьей вариации,
+и талисманы нужны и там (решение пользователя 10.12.2026). Геометрия, кости, развёртка и все уровни текстур у копии те
+же байт в байт, отличаются только ссылки на имена и объекты своего пакета в заголовках объектов. Поэтому сборка одна,
+пакет задаёт параметр orig: build(out, base, gl.UI_ORIG) даёт те же байты объектов, что и в бою, — это сверяет
+ui_mismatches.
+
+Запуск: ../../../../.venv/bin/python gear_ofuda3.py — собирает OUT и UI_OUT из оригиналов и рисует SHEET и UI_SHEET.
 """
 import os
 
@@ -31,7 +37,9 @@ DIFF, NORM, PMSK = 'Raiden_A_Hat_Trait3_Diff', 'Raiden_A_Hat_Trait3_Norm', 'Raid
 TEXTURES = (DIFF, NORM, PMSK)
 ALLOWED = (HAT,) + TEXTURES
 OUT = os.path.join(gl.BUILD, 'items', KEY, gl.SCRIPT)
+UI_OUT = os.path.join(gl.BUILD, 'items', KEY, gl.UI)
 SHEET = os.path.join(gl.IMG, 'set1_trait3_ofuda_build.jpg')
+UI_SHEET = os.path.join(gl.IMG, 'set1_trait3_ofuda_ui_build.jpg')
 
 ATLAS = 512                       # Diff, Norm и Pmsk шляпы — все 512
 # Поля этой шляпы на ~5 см шире основной и с опущенной кромкой (край на 118° — 31,4 см): на радиусе основной
@@ -122,16 +130,16 @@ def mask(orig):
 
 # --- сборка ---
 
-def load(base):
+def load(base, orig=ORIG):
     pkg = Package.load(base)
-    return pkg, gl.Edit.load(pkg, HAT), gl.Edit.load(Package.load(ORIG), HAT)
+    return pkg, gl.Edit.load(pkg, HAT), gl.Edit.load(Package.load(orig), HAT)
 
 
-def check(out, base):
-    """Пакет out — допустимая правка base: размер, хеш запуска, таблицы, меш шляпы; меняться могли только шляпа
-    и три её текстуры. Иначе AssertionError (out удаляется), в том числе по структуре меша."""
+def check(out, base, orig=ORIG):
+    """Пакет out — допустимая правка base (оригинал — orig): размер, хеш запуска, таблицы, меш шляпы; меняться могли
+    только шляпа и три её текстуры. Иначе AssertionError (out удаляется), в том числе по структуре меша."""
     try:
-        changed = gl.assert_package_ok(out, base, allowed=ALLOWED, orig=ORIG, meshes=(HAT,))
+        changed = gl.assert_package_ok(out, base, allowed=ALLOWED, orig=orig, meshes=(HAT,))
         errs = gl.structure_errors(out, (HAT,))
         if errs:
             raise AssertionError('; '.join(errs))
@@ -141,15 +149,16 @@ def check(out, base):
     return changed
 
 
-def build(out, base=ORIG):
-    """Пакет Char_Raiden_B_ScriptAssets base -> out того же размера с белыми талисманами на шляпе Повелителя бурь."""
-    pkg, edit, orig = load(base)
-    of = apply(edit, orig)
+def build(out, base=ORIG, orig=ORIG):
+    """Пакет base -> out того же размера с белыми талисманами на шляпе Повелителя бурь. orig — оригинал пакета:
+    gl.SCRIPT_ORIG (бой) или gl.UI_ORIG (экран выбора); base — он сам или его сборка без этой вещи."""
+    pkg, edit, hat0 = load(base, orig)
+    of = apply(edit, hat0)
     edit.write()
     lo, hi = fit_bounds(edit)
-    m = paint_textures(pkg, orig, of)
-    gl.save_package(pkg, out, ORIG)
-    check(out, base)
+    m = paint_textures(pkg, hat0, of)
+    gl.save_package(pkg, out, orig)
+    check(out, base, orig)
     gl.save_mask(KEY, m, os.path.dirname(os.path.abspath(out)))
     d = of.detail
     print(f'талисманы Повелителя бурь: вершин {len(d.pos)} из 188, треугольников {len(d.tris)} из 232; полоски '
@@ -159,6 +168,27 @@ def build(out, base=ORIG):
     return out
 
 
+def ui_mismatches(script_built, ui_built, script_orig=ORIG, ui_orig=gl.UI_ORIG):
+    """Чем вещь экрана выбора отличается от вещи в бою. Объекты ALLOWED собранных пакетов script_built и ui_built
+    должны расходиться ровно в тех байтах, где расходятся оригиналы (ссылки на имена и объекты своего пакета), и там
+    остаться как в оригинале ui_orig. -> список расхождений, пустой — на экране выбора та же вещь, что в бою."""
+    pkgs = [Package.load(p) for p in (script_orig, ui_orig, script_built, ui_built)]
+    errs = []
+    for name in ALLOWED:
+        so, uo, sb, ub = (np.frombuffer(p.data, 'u1', p.export(name).size, p.export(name).offset) for p in pkgs)
+        if not len(so) == len(uo) == len(sb) == len(ub):
+            errs.append(f'{name}: размеры объекта {len(so)}, {len(uo)}, {len(sb)}, {len(ub)}')
+            continue
+        own = so != uo
+        if not np.array_equal(sb != ub, own):
+            errs.append(f'{name}: сборки расходятся в {int(((sb != ub) != own).sum())} байтах не там, где оригиналы')
+        if not np.array_equal(ub[own], uo[own]):
+            errs.append(f'{name}: изменены свои байты пакета экрана выбора ({int((ub[own] != uo[own]).sum())})')
+        if np.array_equal(ub, uo):
+            errs.append(f'{name}: на экране выбора объект не изменён')
+    return errs
+
+
 # --- лист ---
 
 def model(script, body=gl.ORIG):
@@ -166,23 +196,32 @@ def model(script, body=gl.ORIG):
     return gl.Model(body, hat=(script, HAT, DIFF))
 
 
-def render_sheet(base, built, path=SHEET, body_before=gl.ORIG, body_after=gl.ORIG):
-    """Лист «до / после» по пакетам Char_Raiden_B_ScriptAssets base и built; тело — из body_before и body_after."""
-    views = [('как с камеры первого игрока', gh.P1_VIEW),
-             ('сзади справа крупно', dict(yaw=gh.BACK_RIGHT, center=(-16, 17, 199), scale=20.0)),
-             ('сзади справа', dict(yaw=gh.BACK_RIGHT)),
-             ('сбоку (справа)', dict(yaw=-np.pi / 2)),
-             ('сзади', dict(yaw=np.pi)),
-             ('спереди', dict(yaw=0.0)),
-             ('снизу, поля целиком (без тела ниже 190 см)',
-              dict(yaw=0.0, pitch=-np.pi / 2, cut=190.0, scale=7.5)),
-             ('сгиб и наклон головы, сзади справа', dict(yaw=gh.BACK_RIGHT, center=(-4, 4, 194), scale=8.0,
-                                                         pose=gh.TILT_POSE))]
-    title = (f'Белые талисманы на шляпе Повелителя бурь (ofuda3): до / после, радиус {RADIUS:g} см; '
-             'кадры отражены — как в игре')
+BACK_RIGHT_CLOSE = dict(yaw=gh.BACK_RIGHT, center=(-16, 17, 199), scale=20.0)    # см, точек на см
+VIEWS = [('как с камеры первого игрока', gh.P1_VIEW),
+         ('сзади справа крупно', BACK_RIGHT_CLOSE),
+         ('сзади справа', dict(yaw=gh.BACK_RIGHT)),
+         ('сбоку (справа)', dict(yaw=-np.pi / 2)),
+         ('сзади', dict(yaw=np.pi)),
+         ('спереди', dict(yaw=0.0)),
+         ('снизу, поля целиком (без тела ниже 190 см)', dict(yaw=0.0, pitch=-np.pi / 2, cut=190.0, scale=7.5)),
+         ('сгиб и наклон головы, сзади справа', dict(yaw=gh.BACK_RIGHT, center=(-4, 4, 194), scale=8.0,
+                                                     pose=gh.TILT_POSE))]
+UI_VIEWS = [('сзади справа крупно', BACK_RIGHT_CLOSE), ('сзади справа', dict(yaw=gh.BACK_RIGHT))]
+TITLE = f'Белые талисманы на шляпе Повелителя бурь (ofuda3): до / после, радиус {RADIUS:g} см; кадры отражены — как в игре'
+UI_TITLE = 'Талисманы Повелителя бурь на экране выбора (копия шляпы в UI_PS_RAIDEN_SCRIPTASSETS): до / после'
+
+
+def render_sheet(base, built, path=SHEET, body_before=gl.ORIG, body_after=gl.ORIG, views=VIEWS, title=TITLE):
+    """Лист «до / после» по пакетам с шляпой base и built (Char_Raiden_B_ScriptAssets или UI_PS_RAIDEN_SCRIPTASSETS);
+    тело — из body_before и body_after."""
     return gh.views_sheet(model(base, body_before), model(built, body_after), path, title, views, cols=4)
 
 
 if __name__ == '__main__':
     built = build(OUT)
+    ui = build(UI_OUT, gl.UI_ORIG, gl.UI_ORIG)
+    errs = ui_mismatches(built, ui)
+    if errs:
+        raise SystemExit('экран выбора расходится с боем: ' + '; '.join(errs))
     print(f'лист: {render_sheet(ORIG, built)}')
+    print(f'лист экрана выбора: {render_sheet(gl.UI_ORIG, ui, UI_SHEET, views=UI_VIEWS, title=UI_TITLE)}')

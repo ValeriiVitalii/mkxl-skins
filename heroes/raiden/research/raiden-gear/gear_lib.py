@@ -43,6 +43,9 @@ CHAR = 'CHAR_Raiden_B.xxx'
 # второй пакет набора: шляпа третьей вариации (Повелитель бурь) лежит не в костюме, а в общих ассетах Рейдена
 SCRIPT_ORIG = os.path.join(ROOT, 'backup', 'Char_Raiden_B_ScriptAssets.xxx')
 SCRIPT = 'Char_Raiden_B_ScriptAssets.xxx'
+# третий пакет: экран выбора бойца надевает на превью третьей вариации свою копию той же шляпы
+UI_ORIG = os.path.join(ROOT, 'backup', 'UI_PS_RAIDEN_SCRIPTASSETS.xxx')
+UI = 'UI_PS_RAIDEN_SCRIPTASSETS.xxx'
 BODY = 'Raiden_B'
 HAT = 'Raiden_B_Hat_sk'
 BUILD = os.path.join(HERE, 'build')

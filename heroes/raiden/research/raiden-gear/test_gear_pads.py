@@ -58,6 +58,13 @@ def mask(built):
     return np.asarray(Image.open(os.path.join(os.path.dirname(built), f'{gp.KEY}.png'))) > 0
 
 
+@pytest.fixture(scope='module')
+def heel(orig, pads):
+    """Точки шва на пятках с разгоном: Pmsk там тоже пишет вещь «наплечники», хотя в её маске (краска Diff и Norm)
+    их нет."""
+    return gp.heel_texels(orig, pads, gl.read_textures(gl.ORIG, [PMSK])[PMSK], gl.Edit.load(gl.ORIG, gl.HAT))
+
+
 def _erode(m, r=1):
     return np.asarray(Image.fromarray(m.astype('u1') * 255).filter(ImageFilter.MinFilter(2 * r + 1))) > 0
 
@@ -259,10 +266,10 @@ def test_texels_not_shared_with_others(orig, pads, mask):
     assert not (mask & _erode(m)).any()
 
 
-def test_only_mask_texels_change(tex0, tex1, mask):
+def test_only_mask_texels_change(tex0, tex1, mask, heel):
     p = (tex0[PMSK] != tex1[PMSK]).any(-1)
     assert (p & mask).sum() > 50000
-    assert not (p & ~_blocks(mask)).any()
+    assert not (p & ~_blocks(mask | heel)).any()
     d = (tex0[DIFF] != tex1[DIFF]).any(-1)
     assert (d & mask).sum() > 50000
     assert not (d & ~_blocks(mask)).any()
@@ -283,11 +290,11 @@ def _pool(m, f):
     return m.reshape(h // f, f, w // f, f).any((1, 3))
 
 
-def test_bc7_blocks_change_only_under_mask(built, mask):
+def test_bc7_blocks_change_only_under_mask(built, mask, heel):
     a, b = Package.load(gl.ORIG), Package.load(built)
     for name, scale in ((DIFF, 1), (NORM, 2), (PMSK, 1)):
         t = mkx_texture.read_texture(a, name)
-        m = np.repeat(np.repeat(mask, scale, 0), scale, 1)
+        m = np.repeat(np.repeat(mask | heel if name == PMSK else mask, scale, 0), scale, 1)
         for k, mip in enumerate(t.mips):
             if mip.width < 4:
                 break
@@ -356,7 +363,7 @@ def test_norm_plate_smooth_features_sharp(orig, pads, tex0, tex1):
     assert np.abs(tex1[NORM][..., 3] - tex0[NORM][..., 3]).max() <= 2
 
 
-def test_pmsk_primary_layer(tex0, tex1, f2048, mask):
+def test_pmsk_primary_layer(tex0, tex1, f2048, mask, heel):
     """Проба слоя: внутри наплечника Pmsk.B = 0 (у кимоно 255), на рукаве и в тени под краем — как было; остальные
     каналы — те же с точностью до шума перекодирования блоков BC7."""
     c = gp.LAYER_CHANNEL
@@ -371,8 +378,41 @@ def test_pmsk_primary_layer(tex0, tex1, f2048, mask):
     assert np.abs(old - new).max() <= 2
     other = [k for k in range(4) if k != c]
     assert np.abs(tex1[PMSK][..., other] - tex0[PMSK][..., other]).max() <= 4
-    # вне маски вещи канал не трогается (кроме шума в блоках BC7, которые маска задевает)
-    assert not ((tex1[PMSK][..., c] != tex0[PMSK][..., c]) & ~_blocks(mask)).any()
+    # вне маски вещи и шва на пятках канал не трогается (кроме шума в блоках BC7, которые они задевают)
+    assert not ((tex1[PMSK][..., c] != tex0[PMSK][..., c]) & ~_blocks(mask | heel)).any()
+
+
+def test_heel_seam_found_by_data(orig, pads, heel):
+    """Не на слое кимоно в секции кимоно (вне наплечников) только шов сзади на пятках: 60 треугольников, по 30 на
+    ногу, обе ноги в одних точках атласа (x 1071–1113, y 1339–1478), B = 126; остров отдельный, чужих точек в нём
+    нет."""
+    pm = gl.read_textures(gl.ORIG, [PMSK])[PMSK]
+    rows = gp.heel_rows(orig, pads, pm)
+    assert len(rows) == gp.HEEL_TRIANGLES == 60
+    assert np.isin(rows, gl.section_rows(orig, gp.SECTION)).all()
+    assert [len(p) for p in gl.components(orig, rows)] == [30, 30]
+    P = orig.P[np.unique(orig.tris[rows])]
+    assert (P[:, 0] < -13).all() and (P[:, 2] < 12).all()          # сзади, у пола
+    seam = gl.texel_mask(orig.UV[:, :2], orig.tris[rows], 2048)
+    ys, xs = np.nonzero(seam)
+    assert seam.sum() == 6020 and (xs.min(), xs.max(), ys.min(), ys.max()) == (1071, 1113, 1339, 1478)
+    b = np.asarray(pm)[..., gp.LAYER_CHANNEL]
+    assert (b[seam] == 126).all()
+    assert heel.sum() > seam.sum() and (heel & seam).sum() == seam.sum()
+
+
+def test_heel_seam_on_kimono_layer(tex0, tex1, orig, mask, heel):
+    """Под швом на пятках B = 255 (слой кимоно), R, G, A — как были; в точках секции кимоно вне наплечников и шва B
+    не изменился."""
+    c = gp.LAYER_CHANNEL
+    assert (tex0[PMSK][heel, c] == 126).all()
+    assert (tex1[PMSK][heel, c] >= 253).all()
+    other = [k for k in range(4) if k != c]
+    assert np.abs(tex1[PMSK][heel][:, other] - tex0[PMSK][heel][:, other]).max() <= 2
+    s0 = gl.texel_mask(orig.UV[:, :2], orig.tris[gl.section_rows(orig, gp.SECTION)], 2048)
+    rest = s0 & ~_blocks(mask | heel)
+    assert rest.sum() > 500000
+    assert np.array_equal(tex1[PMSK][rest, c], tex0[PMSK][rest, c])
 
 
 def test_mask_saved(mask, tex0, tex1):

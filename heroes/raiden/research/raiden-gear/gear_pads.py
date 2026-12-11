@@ -9,7 +9,11 @@
 Pmsk под плечами одинаковый у всей ткани рубахи (127, 0, 255, 0). Проба 10.12.2026 (решение пользователя): под
 наплечниками B = 0, как у обмоток, остальные каналы те же. Похоже, B выбирает слой оттенка: у кимоно B = 255, и родной
 Option красит его через ALTERNATE, у обмоток B = 0 — через PRIMARY. Если так, оттенок кимоно на наплечники больше не
-ложится, и расцветки смогут дать им свой цвет через PRIMARY у RA_B1_Cloth1(_AP_)_MIC. В игре не проверено.
+ложится, и расцветки смогут дать им свой цвет через PRIMARY у RA_B1_Cloth1(_AP_)_MIC. Проба в игре подтвердила B.
+
+Кроме наплечников, на PRIMARY в секции кимоно лежит только шов сзади на пятках (B = 126, наполовину PRIMARY). Когда
+PRIMARY стал соломой наплечников, он стал бы наполовину соломенным, поэтому под ним B = 255, как у остального кимоно
+(heel_rows, heel_texels; решение ведущего 10.12.2026, в игре не проверено).
 
 Развёртка: рукав у обеих рук смотрит в одни и те же точки атласа (зеркально), грудь и спина у плеч — у каждой
 стороны свои. Краска считается по месту в осях руки, симметричных для двух сторон, поэтому на общем участке обе
@@ -89,6 +93,10 @@ STITCH_H = 0.07       # стежок
 EDGE_DROP, EDGE_OUT = 0.45, 0.3       # обрыв края наплечника к ткани и его ширина снаружи края
 BLEED_PX = 8          # разгон краски в пустое место атласа; на атлас 2048, для 4096 вдвое
 LAYER_CHANNEL = 2     # Pmsk.B: под наплечниками 0 — слой PRIMARY (проба, см. в начале модуля)
+KIMONO_LAYER = 255    # Pmsk.B кимоно — слой ALTERNATE
+# B ткани кимоно в оригинале 255, сжатие BC7 опускает его до 251; ниже — не кимоно, а другой слой
+HEEL_B_MAX = 250
+HEEL_TRIANGLES = 60   # шов на пятках: по 30 треугольников на ногу, обе ноги в одних точках атласа
 
 
 def _unit(a):
@@ -516,7 +524,8 @@ def paint(orig, edit, pads, diff, norm, straw, hat):
 
 def pmsk_layer(orig, pads, pmsk, hat, mask):
     """Новая Pmsk (2048): внутри наплечника канал LAYER_CHANNEL = 0, на краю — по доле точки внутри, с разгоном в
-    пустое место атласа, но не за маску вещи mask. Остальные каналы не меняются."""
+    пустое место атласа, но не за маску вещи mask. Под швом на пятках (heel_texels) — KIMONO_LAYER, вне mask.
+    Остальные каналы не меняются."""
     a = np.asarray(pmsk.convert('RGBA')).copy()
     S = a.shape[0]
     f = field(orig, pads, S)
@@ -528,7 +537,40 @@ def pmsk_layer(orig, pads, pmsk, hat, mask):
     painted[f.ys[ch], f.xs[ch]] = True
     full = gl.bleed(b, painted, _covered(orig, hat, S), BLEED_PX) & mask
     a[full, LAYER_CHANNEL] = np.clip(np.round(b[full, 0]), 0, 255).astype('u1')
+    a[heel_texels(orig, pads, pmsk, hat), LAYER_CHANNEL] = KIMONO_LAYER
     return Image.fromarray(a)
+
+
+def heel_rows(orig, pads, pmsk):
+    """Строки секции кимоно вне наплечников, которые лежат не на слое кимоно: Pmsk.B в середине треугольника не выше
+    HEEL_B_MAX. В оригинале это только шов сзади на пятках; найдётся другое — ValueError: что с ним делать, решать
+    отдельно (светлые точки по краям островов кимоно сюда не попадают — середины их треугольников на слое кимоно)."""
+    b = np.asarray(pmsk.convert('RGBA'))[..., LAYER_CHANNEL]
+    S = b.shape[0]
+    mine = np.concatenate([pads.rows[s] for s in SIDES])
+    rows = np.setdiff1d(gl.section_rows(orig, SECTION), mine)
+    t = orig.tris[rows].astype('i8')
+    live = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
+    c = orig.UV[:, :2].astype('f8')[t].mean(1)
+    px = np.minimum(((c - np.floor(c)) * S).astype(int), S - 1)
+    heel = rows[live & (b[px[:, 1], px[:, 0]] <= HEEL_B_MAX)]
+    if len(heel) != HEEL_TRIANGLES:
+        raise ValueError(f'в секции кимоно не на слое кимоно {len(heel)} треугольников, а у шва на пятках '
+                         f'{HEEL_TRIANGLES}: нашлось что-то ещё')
+    return heel
+
+
+def heel_texels(orig, pads, pmsk, hat):
+    """Точки атласа шва на пятках (2048) с разгоном в пустое место, как у слоя наплечников. Точки других секций
+    сюда не попадают: остров шва отдельный."""
+    S = pmsk.size[0]
+    rows = heel_rows(orig, pads, pmsk)
+    painted = gl.texel_mask(orig.UV[:, :2], orig.tris[rows], S)
+    covered = _covered(orig, hat, S)
+    others = np.setdiff1d(np.concatenate([gl.section_rows(orig, i) for i in ATLAS_SECTIONS]), rows)
+    if (painted & gl.texel_mask(orig.UV[:, :2], orig.tris[others], S)).any():
+        raise ValueError('остров шва на пятках делит точки атласа с другими треугольниками')
+    return gl.bleed(np.zeros((S, S, 1)), painted, covered, BLEED_PX)
 
 
 # --- сборка ------------------------------------------------------------------------------------------------------

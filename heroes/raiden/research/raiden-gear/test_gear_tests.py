@@ -9,6 +9,7 @@ from PIL import Image
 
 import gear_lib as gl
 import gear_ofuda3 as g3
+import gear_pads as gp
 import gear_tests as gt
 import mkx_texture
 import skinpatch
@@ -27,7 +28,8 @@ TITLES = {
 MESH_KEYS = ('P', 'T', 'SK', 'UV', 'PM', 'tris', 'adj')
 # пакеты пункта: имя файла -> (оригинал, разрешённые объекты, меши)
 PACKAGES = {gl.CHAR: (gl.ORIG, gl.ALLOWED, (gl.BODY, gl.HAT)),
-            gl.SCRIPT: (gl.SCRIPT_ORIG, g3.ALLOWED, (g3.HAT,))}
+            gl.SCRIPT: (gl.SCRIPT_ORIG, g3.ALLOWED, (g3.HAT,)),
+            gl.UI: (gl.UI_ORIG, g3.ALLOWED, (g3.HAT,))}
 
 
 def _read(path):
@@ -137,6 +139,8 @@ def test_skin_json_and_patch(key, root, items):
     want = {gl.CHAR: gt.final_package(key, root)}
     if key in gt.SCRIPT_ITEMS:
         want[gl.SCRIPT] = gt.final_script_package(key, root)
+    if key in gt.UI_ITEMS:
+        want[gl.UI] = gt.final_ui_package(key, root)
     assert sorted(meta['packages']) == sorted(want)
     assert sorted(os.listdir(path)) == sorted(['skin.json'] + [p['patch'] for p in meta['packages'].values()])
     for name, built in want.items():
@@ -150,13 +154,21 @@ def test_skin_json_and_patch(key, root, items):
 
 
 def test_second_package_contract(root, items):
-    """build_steps('all') по-прежнему отдаёт CHAR_Raiden_B.xxx (его ждёт сборка расцветок), второй пакет — отдельной
-    функцией script_package; у отдельных вещей второго пакета нет."""
-    assert list(gt.SCRIPT_ITEMS) == ['all']
-    assert [name for name, _ in gt.SCRIPT_ITEMS['all']] == ['ofuda3']
+    """build_steps('all') по-прежнему отдаёт CHAR_Raiden_B.xxx, script_package — Char_Raiden_B_ScriptAssets.xxx (их ждёт
+    сборка расцветок), третий пакет — отдельной функцией ui_package; у отдельных вещей второго и третьего пакетов нет."""
+    assert list(gt.SCRIPT_ITEMS) == list(gt.UI_ITEMS) == ['all']
+    assert [name for name, _ in gt.SCRIPT_ITEMS['all']] == [name for name, _ in gt.UI_ITEMS['all']] == ['ofuda3']
     assert os.path.basename(gt.final_package('all', root)) == gl.CHAR
     assert os.path.basename(gt.final_script_package('all', root)) == gl.SCRIPT
-    assert gt.script_package('pads', root) is None
+    assert os.path.basename(gt.final_ui_package('all', root)) == gl.UI
+    assert gt.final_ui_package('all', root) == os.path.join(root, 'ui-steps', 'all', '1-ofuda3', gl.UI)
+    assert gt.script_package('pads', root) is None and gt.ui_package('pads', root) is None
+
+
+def test_ui_same_item_as_in_battle(root, items):
+    """Третий пакет «all» несёт ту же вещь, что второй: объекты шляпы расходятся только там, где расходятся
+    оригиналы."""
+    assert g3.ui_mismatches(gt.final_script_package('all', root), gt.final_ui_package('all', root)) == []
 
 
 def _erode(mask, n):
@@ -190,6 +202,8 @@ def test_all_package_ok(root, items):
     assert changed == {gl.BODY, gl.HAT, 'Raiden_B_DIFF', 'Raiden_B_Norm', 'Raiden_B_Pmsk'}
     changed = gl.assert_package_ok(gt.final_script_package('all', root), gl.SCRIPT_ORIG, g3.ALLOWED,
                                    gl.SCRIPT_ORIG, (g3.HAT,))
+    assert changed == set(g3.ALLOWED)
+    changed = gl.assert_package_ok(gt.final_ui_package('all', root), gl.UI_ORIG, g3.ALLOWED, gl.UI_ORIG, (g3.HAT,))
     assert changed == set(g3.ALLOWED)
 
 
@@ -271,10 +285,37 @@ def test_paint_inside_own_mask(key, root, items):
         d = _diff(pkg, orig, name, top) > 0
         k = d.shape[0] // 2048
         m = np.kron(own, np.ones((k, k), bool)) if k > 1 else own
+        if key == 'pads' and name == gp.PMSK:
+            m = m | _heel()      # Pmsk шва на пятках пишут наплечники, но в маске краски его нет
         out = d & ~_blocks(m)
         assert not out.any(), (name, int(out.sum()), np.argwhere(out)[:5].tolist())
         changed |= gl.pool_mask(d, 2048)
     assert changed[own].mean() > 0.99
+
+
+def _heel():
+    orig = gl.Edit.load(gl.ORIG, gl.BODY)
+    return gp.heel_texels(orig, gp.layout(orig), gl.read_textures(gl.ORIG, [gp.PMSK])[gp.PMSK],
+                          gl.Edit.load(gl.ORIG, gl.HAT))
+
+
+def test_all_kimono_layer(root, items):
+    """В «all» вся ткань кимоно (секция 0) вне наплечников — на слое кимоно: Pmsk.B не ниже 251 (255 и шум BC7), в том
+    числе на шве на пятках. Исключение — 72 точки по краям островов кимоно со светлым B от соседних островов: их сборка
+    не трогает. Вне секции 0, наплечников и шва Pmsk такой же, как в оригинале."""
+    orig = gl.Edit.load(gl.ORIG, gl.BODY)
+    pm0 = np.asarray(gl.read_textures(gl.ORIG, [gp.PMSK])[gp.PMSK]).astype(int)
+    pm1 = np.asarray(gl.read_textures(gt.final_package('all', root), [gp.PMSK])[gp.PMSK]).astype(int)
+    c = gp.LAYER_CHANNEL
+    pads = gt.item_masks(root)['pads']
+    heel = _heel()
+    s0 = gl.texel_mask(orig.UV[:, :2], orig.tris[gl.section_rows(orig, gp.SECTION)], 2048)
+    low = s0 & ~pads & (pm1[..., c] <= gp.HEEL_B_MAX)
+    assert low.sum() == 72 and not (low & heel).any()
+    assert np.array_equal(pm1[low], pm0[low])
+    assert (pm1[heel, c] >= 253).all() and (pm0[heel, c] == 126).all()
+    rest = ~_blocks(pads | heel)
+    assert np.array_equal(pm1[rest], pm0[rest])
 
 
 def _drawn(pkg, size):
@@ -337,13 +378,20 @@ def test_packages_structure(root, items, reverse_all):
     bad = {p: errs for p in paths for errs in [gl.structure_errors(p)] if errs}
     script = _script_steps(root)
     assert len(script) == sum(len(layers) for layers in gt.SCRIPT_ITEMS.values())
-    bad.update({p: errs for p in script for errs in [gl.structure_errors(p, (g3.HAT,))] if errs})
+    ui = _ui_steps(root)
+    assert len(ui) == sum(len(layers) for layers in gt.UI_ITEMS.values())
+    bad.update({p: errs for p in script + ui for errs in [gl.structure_errors(p, (g3.HAT,))] if errs})
     assert not bad, bad
 
 
 def _script_steps(root):
     return [os.path.join(root, 'script-steps', key, d, gl.SCRIPT)
             for key in gt.SCRIPT_ITEMS for d in os.listdir(os.path.join(root, 'script-steps', key))]
+
+
+def _ui_steps(root):
+    return [os.path.join(root, 'ui-steps', key, d, gl.UI)
+            for key in gt.UI_ITEMS for d in os.listdir(os.path.join(root, 'ui-steps', key))]
 
 
 def test_startup_hash(root, items, reverse_all):
@@ -353,13 +401,15 @@ def test_startup_hash(root, items, reverse_all):
                              for key in gt.ITEMS for d in os.listdir(os.path.join(root, 'steps', key))]
     bad = [p for p in paths if not gl.startup_hash_ok(p)]
     bad += [p for p in _script_steps(root) if not gl.startup_hash_ok(p, gl.SCRIPT_ORIG)]
+    # игра хеш UI_PS при запуске не сверяет (ui_ в пути), но сборка держит его, как у остальных пакетов
+    bad += [p for p in _ui_steps(root) if not gl.startup_hash_ok(p, gl.UI_ORIG)]
     assert not bad, bad
 
 
 @pytest.mark.parametrize('key', gt.MENU)
 def test_delivered_menu_folder(key, tmp_path):
     """Сданная папка build/menu/raiden-gear-<ключ>: skin.json и патчи дают из оригиналов целые пакеты, которые сам
-    описывает skin.json, — у «all» оба: CHAR_Raiden_B и Char_Raiden_B_ScriptAssets. Каждый — того же размера, с тем
+    описывает skin.json, — у «all» все три: CHAR_Raiden_B, Char_Raiden_B_ScriptAssets и UI_PS_RAIDEN_SCRIPTASSETS. Каждый — того же размера, с тем
     же хешем запуска, с теми же таблицами, меняет только разрешённые объекты, меши целы. Папки нет — проверять нечего."""
     path = os.path.join(gl.BUILD, 'menu', f'raiden-gear-{key}')
     if not os.path.isdir(path):
@@ -369,7 +419,7 @@ def test_delivered_menu_folder(key, tmp_path):
     assert meta['format'] == 1 and meta['id'] == f'raiden-gear-{key}' and meta['hero_id'] == 'Raiden'
     assert meta['title'] == f'Рейден — тест: {TITLES[key]}'
     assert meta['set'] == gl.SET_ID and meta['palette'] == meta['id']
-    names = [gl.CHAR] + ([gl.SCRIPT] if key in gt.SCRIPT_ITEMS else [])
+    names = [gl.CHAR] + ([gl.SCRIPT] if key in gt.SCRIPT_ITEMS else []) + ([gl.UI] if key in gt.UI_ITEMS else [])
     assert sorted(meta['packages']) == sorted(names)
     patches = [os.path.splitext(n)[0] + '.patch' for n in names]
     assert sorted(os.listdir(path)) == sorted(['skin.json'] + patches)

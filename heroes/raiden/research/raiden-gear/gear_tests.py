@@ -6,13 +6,17 @@
 Пункт — слои «пакет -> пакет» по очереди от оригинала; промежуточные пакеты лежат в build/steps/<ключ>/<n>-<слой>/,
 папка переключателя — build/menu/raiden-gear-<ключ>/ (gear_lib.pack_item), только для ключей MENU. У «all» с 10.12.2026
 второй пакет — Char_Raiden_B_ScriptAssets.xxx с белыми талисманами на шляпе Повелителя бурь (gear_ofuda3): его слои —
-SCRIPT_ITEMS, пакеты — в build/script-steps/<ключ>/, отдаёт его script_package. build_steps по-прежнему отдаёт только
-CHAR_Raiden_B.xxx (на него опирается сборка расцветок).
+SCRIPT_ITEMS, пакеты — в build/script-steps/<ключ>/, отдаёт его script_package. Третий пакет — UI_PS_RAIDEN_SCRIPTASSETS.xxx
+с теми же талисманами на копии шляпы для экрана выбора бойца: слои UI_ITEMS, пакеты — в build/ui-steps/<ключ>/, отдаёт
+ui_package. build_steps по-прежнему отдаёт только CHAR_Raiden_B.xxx, script_package — только Char_Raiden_B_ScriptAssets.xxx
+(на них опирается сборка расцветок).
 
 Запуск: ../../../../.venv/bin/python gear_tests.py [ключи]  ->  сборки в build/steps/ (без ключей — все), пункт меню для all, маски вещей из
 отдельных пунктов — в build/masks/ (только отсюда: сборки из тестов пишут маску рядом со своим пакетом), при сборке
-«all» ещё общий лист img/set1_all_build.jpg и лист шляпы Повелителя бурь img/set1_trait3_ofuda_build.jpg. Папки raiden-gear-* в build/menu/, которых нет в MENU, удаляются
+«all» ещё общий лист img/set1_all_build.jpg и листы шляпы Повелителя бурь img/set1_trait3_ofuda_build.jpg (бой) и
+img/set1_trait3_ofuda_ui_build.jpg (экран выбора). Папки raiden-gear-* в build/menu/, которых нет в MENU, удаляются
 """
+import functools
 import os
 import shutil
 import sys
@@ -51,6 +55,9 @@ MENU = ('all',)
 # слои второго пакета пункта (Char_Raiden_B_ScriptAssets.xxx); у пунктов без записи второго пакета нет
 SCRIPT_ITEMS = {'all': (('ofuda3', gear_ofuda3.build),)}
 SCRIPT_MESHES = (gear_ofuda3.HAT,)
+# слои третьего пакета (UI_PS_RAIDEN_SCRIPTASSETS.xxx, экран выбора): та же вещь на копии шляпы, что во втором
+UI_ITEMS = {'all': (('ofuda3', functools.partial(gear_ofuda3.build, orig=gl.UI_ORIG)),)}
+UI_MESHES = SCRIPT_MESHES
 
 # Маски вещей могут делить только кайму разгона краски в пустое место атласа шириной не больше блока BC7
 BLEED_TOLERANCE = 4         # точек атласа 2048
@@ -121,28 +128,49 @@ def final_script_package(key, root=gl.BUILD):
     return final_package(key, root, 'script-steps', gl.SCRIPT)
 
 
-def script_package(key='all', root=gl.BUILD, base=gl.SCRIPT_ORIG):
-    """Второй пакет пункта: Char_Raiden_B_ScriptAssets.xxx со слоями SCRIPT_ITEMS[key] от base, в
-    <root>/script-steps/<ключ>/, с проверкой меша шляпы. Возвращает путь к пакету; у пункта без второго пакета — None."""
-    if key not in SCRIPT_ITEMS:
+def final_ui_package(key, root=gl.BUILD):
+    """Третий пакет пункта (последний слой в <root>/ui-steps/<ключ>/)."""
+    return final_package(key, root, 'ui-steps', gl.UI)
+
+
+def _extra_package(items, meshes, sub, file, key, root, base):
+    """Пакет file со слоями items[key] от base в <root>/<sub>/<ключ>/, с проверкой мешей meshes. Возвращает путь к
+    пакету; у пункта без такого пакета — None."""
+    if key not in items:
         return None
-    built = build_layers(SCRIPT_ITEMS[key], os.path.join(root, 'script-steps', key), base, gl.SCRIPT)
-    errs = gl.structure_errors(built, SCRIPT_MESHES)
+    built = build_layers(items[key], os.path.join(root, sub, key), base, file)
+    errs = gl.structure_errors(built, meshes)
     if errs:
         raise ValueError(f'{built}: меш испорчен, пункт не собран: ' + '; '.join(errs))
     return built
 
 
+def script_package(key='all', root=gl.BUILD, base=gl.SCRIPT_ORIG):
+    """Второй пакет пункта: Char_Raiden_B_ScriptAssets.xxx со слоями SCRIPT_ITEMS[key] от base, в
+    <root>/script-steps/<ключ>/, с проверкой меша шляпы. Возвращает путь к пакету; у пункта без второго пакета — None."""
+    return _extra_package(SCRIPT_ITEMS, SCRIPT_MESHES, 'script-steps', gl.SCRIPT, key, root, base)
+
+
+def ui_package(key='all', root=gl.BUILD, base=gl.UI_ORIG):
+    """Третий пакет пункта: UI_PS_RAIDEN_SCRIPTASSETS.xxx (экран выбора) со слоями UI_ITEMS[key] от base, в
+    <root>/ui-steps/<ключ>/, с проверкой меша шляпы. Возвращает путь к пакету; у пункта без третьего пакета — None."""
+    return _extra_package(UI_ITEMS, UI_MESHES, 'ui-steps', gl.UI, key, root, base)
+
+
 def build_item(key, root=gl.BUILD, base=gl.ORIG):
-    """Пункт переключателя <root>/menu/raiden-gear-<ключ>/ из слоёв пункта (и второго пакета, если он есть).
-    Возвращает папку пункта."""
+    """Пункт переключателя <root>/menu/raiden-gear-<ключ>/ из слоёв пункта (и второго и третьего пакетов, если они
+    есть). Возвращает папку пункта."""
     built = build_steps(key, root, base)
-    script = script_package(key, root)
+    script, ui = script_package(key, root), ui_package(key, root)
+    if script and ui:
+        errs = gear_ofuda3.ui_mismatches(script, ui)
+        if errs:
+            raise ValueError(f'{ui}: на экране выбора не та вещь, что в бою, пункт не собран: ' + '; '.join(errs))
     out = os.path.join(root, 'menu', item_id(key))
     # старый пункт убирается только после удачной сборки: при ошибке в меню не останется полупустой папки
     if os.path.isdir(out):
         shutil.rmtree(out)
-    more = [(gl.SCRIPT_ORIG, script)] if script else []
+    more = [(o, b) for o, b in ((gl.SCRIPT_ORIG, script), (gl.UI_ORIG, ui)) if b]
     gl.pack_item(out, item_id(key), item_title(key), built, more=more)
     return out
 
@@ -234,6 +262,9 @@ def main(keys):
         print(f"лист: {render_sheet(gl.ORIG, final_package('all'))}")
         print('лист шляпы Повелителя бурь: ' + gear_ofuda3.render_sheet(
             gl.SCRIPT_ORIG, final_script_package('all'), body_before=gl.ORIG, body_after=final_package('all')))
+        print('лист шляпы на экране выбора: ' + gear_ofuda3.render_sheet(
+            gl.UI_ORIG, final_ui_package('all'), gear_ofuda3.UI_SHEET, body_before=gl.ORIG,
+            body_after=final_package('all'), views=gear_ofuda3.UI_VIEWS, title=gear_ofuda3.UI_TITLE))
 
 
 if __name__ == '__main__':

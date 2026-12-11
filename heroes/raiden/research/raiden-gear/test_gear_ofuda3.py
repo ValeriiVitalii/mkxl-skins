@@ -27,6 +27,12 @@ def built(tmp_path_factory):
 
 
 @pytest.fixture(scope='module')
+def built_ui(tmp_path_factory):
+    d = tmp_path_factory.mktemp('ofuda3-ui')
+    return g3.build(str(d / 'ofuda3' / gl.UI), gl.UI_ORIG, gl.UI_ORIG)
+
+
+@pytest.fixture(scope='module')
 def hat(built):
     return gl.Edit.load(built, g3.HAT)
 
@@ -258,8 +264,8 @@ def test_norm_flat_and_pmsk_layer(built, mask):
     assert not (da > 0)[~_blocks(mask)].any()
 
 
-def test_texture_blocks_change_only_under_paint(built, mask):
-    a, b = Package.load(g3.ORIG), Package.load(built)
+def _assert_blocks_under_paint(orig_path, built_path, mask):
+    a, b = Package.load(orig_path), Package.load(built_path)
     for name in g3.TEXTURES:
         t = mkx_texture.read_texture(a, name)
         assert t.mips[0].width == g3.ATLAS
@@ -272,6 +278,10 @@ def test_texture_blocks_change_only_under_paint(built, mask):
             assert not (changed & ~_pool(mask, t.mips[0].width // mip.width * 4)).any(), (name, k)
             if k < 3:
                 assert changed.any(), (name, k)
+
+
+def test_texture_blocks_change_only_under_paint(built, mask):
+    _assert_blocks_under_paint(g3.ORIG, built, mask)
 
 
 def test_paint_on_hat_texels_unchanged(built, orig):
@@ -292,4 +302,69 @@ def test_second_build_raises(built, tmp_path):
     out = tmp_path / 'again' / gl.SCRIPT
     with pytest.raises(ValueError, match='занят'):
         g3.build(str(out), built)
+    assert not out.exists()
+
+
+# --- копия шляпы на экране выбора (UI_PS_RAIDEN_SCRIPTASSETS) ---
+
+def test_ui_original_is_expected():
+    with open(gl.UI_ORIG, 'rb') as f:
+        assert hashlib.sha256(f.read()).hexdigest().startswith('9213631f')
+
+
+def test_ui_hat_is_the_same_hat():
+    """Предпосылка одной сборки на оба пакета: у копии шляпы те же вершины, кости, развёртка, соседство, секции, чанки,
+    Bounds и все уровни трёх текстур, а объекты тех же размеров."""
+    a, b = Package.load(g3.ORIG), Package.load(gl.UI_ORIG)
+    ha, hb = gl.Edit.load(a, g3.HAT), gl.Edit.load(b, g3.HAT)
+    for k in ('P', 'T', 'SK', 'UV', 'PM', 'tris', 'adj'):
+        assert np.array_equal(getattr(ha, k), getattr(hb, k)), k
+    assert ha.names == hb.names
+    assert gl._mesh_counts(a, g3.HAT)[:8] == gl._mesh_counts(b, g3.HAT)[:8]
+    assert np.array_equal(np.concatenate(gl.mesh_bounds(ha)), np.concatenate(gl.mesh_bounds(hb)))
+    for name in g3.ALLOWED + ('Raiden_A_Hat_Trait3_MIC',):
+        assert a.export(name).size == b.export(name).size, name
+    for name in g3.TEXTURES:
+        ta, tb = mkx_texture.read_texture(a, name), mkx_texture.read_texture(b, name)
+        assert len(ta.mips) == len(tb.mips) == 8
+        for x, y in zip(ta.mips, tb.mips):
+            assert (x.width, x.height, x.size) == (y.width, y.height, y.size)
+            assert bytes(a.data[x.offset:x.offset + x.size]) == bytes(b.data[y.offset:y.offset + y.size]), name
+
+
+def test_ui_package_ok(built_ui):
+    """Размер, хеш запуска (игра его у ui_ не сверяет, но держим), сводка и таблицы, счётчики и раскладка меша как
+    у оригинала; изменены только шляпа и три её текстуры, все — за проверяемой частью пакета."""
+    assert os.path.getsize(built_ui) == os.path.getsize(gl.UI_ORIG)
+    assert gl.startup_hash_ok(built_ui, gl.UI_ORIG)
+    assert not mkx_hvs.is_checked('Asset/' + gl.UI)
+    assert gl.tables(built_ui) == gl.tables(gl.UI_ORIG)
+    changed = gl.assert_package_ok(built_ui, gl.UI_ORIG, g3.ALLOWED, gl.UI_ORIG, (g3.HAT,))
+    assert changed == set(g3.ALLOWED)
+    assert gl.changed_exports(gl.UI_ORIG, built_ui) == set(g3.ALLOWED)
+    assert gl.structure_errors(built_ui, (g3.HAT,)) == []
+    pkg = Package.load(gl.UI_ORIG)
+    start = mkx_hvs.editable_from(pkg)
+    for name in g3.ALLOWED:
+        e = pkg.export(name)
+        assert e.offset > start and not mkx_hvs.is_frozen(pkg, e.offset, e.offset + e.size), name
+
+
+def test_ui_texture_blocks_change_only_under_paint(built_ui, mask):
+    _assert_blocks_under_paint(gl.UI_ORIG, built_ui, mask)
+
+
+def test_ui_same_item_as_in_battle(built, built_ui):
+    """Главная проверка: изменённые объекты экрана выбора байт в байт как в собранном боевом пакете везде, кроме
+    байт, где различались и оригиналы, — там они как в оригинале UI_PS. То есть на экране выбора та же вещь."""
+    assert g3.ui_mismatches(built, built_ui) == []
+    # и проверка не слепая: вещь из боевого пакета в оригинале UI_PS не найдётся
+    assert g3.ui_mismatches(built, gl.UI_ORIG)
+
+
+def test_ui_wrong_original_raises(tmp_path):
+    """Пакет экрана выбора с оригиналом боевого по умолчанию не собирается: другой размер."""
+    out = tmp_path / 'wrong' / gl.UI
+    with pytest.raises(AssertionError):
+        g3.build(str(out), gl.UI_ORIG)
     assert not out.exists()
