@@ -21,6 +21,8 @@ COPY = {n: os.path.join(r.BACKUP, n + '.xxx') for n in r.COPIES}
 SCRIPT = os.path.join(r.BACKUP, 'Char_Raiden_B_ScriptAssets.xxx')
 TRAIT = {n: os.path.join(r.BACKUP, n + '.xxx') for n in r.PAINTERS if n.startswith('TRAIT_')}
 CRIMSON, VIOLET = r.SKINS['crimson'], r.SKINS['violet']
+# «Лиловая буря» с одинаковыми поясом и наплечниками у обоих игроков.
+SAME_VIOLET = dataclasses.replace(VIOLET, option_pads=None, option_belt=None)
 # Системы и таблицы цвета частиц со светом.
 TABLES = {'TRAIT_Raiden1_ScriptAssets': (25, 85), 'TRAIT_Raiden2_ScriptAssets': (11, 30),
           'TRAIT_Raiden3_ScriptAssets': (17, 58)}
@@ -43,18 +45,177 @@ def test_model_reproduces_the_original_option():
 @pytest.mark.parametrize('skin', [CRIMSON, VIOLET], ids=lambda s: s.id)
 def test_tints_give_the_sheet_colors(skin):
     plan = r.costume_plan(skin)
-    cases = [('RA_B1_Cloth1_MIC', skin.main['kimono'], 'kimono', False),
-             ('RA_B1_Cloth1_AP_MIC', skin.option['kimono'], 'kimono', False),
-             ('RA_B1_Cloth2_MIC', skin.main['wraps'], 'wraps', True),
-             ('RA_B1_Cloth2_AP_MIC', skin.option['wraps'], 'wraps', True),
-             ('RA_B1_Cloth3_MIC', skin.band, 'band', True),
-             ('RA_B1_Leather_MIC', skin.hood, 'hood', True)]
-    for mic, target, zone, desat in cases:
+    # Кимоно — слой ALTERNATE, наплечники набора — PRIMARY той же ткани (Pmsk.B, проба 10.12.2026).
+    # Наплечники краской атласа (pads_paint) слой не красит: test_pads_paint_hands_the_atlas_through_the_layer.
+    pads = [] if skin.pads_paint else [('RA_B1_Cloth1_MIC', 'PRIMARY', skin.pads, 'pads', True),
+                                       ('RA_B1_Cloth1_AP_MIC', 'PRIMARY', skin.pads, 'pads', True)]
+    cases = [('RA_B1_Cloth1_MIC', 'ALTERNATE', skin.main['kimono'], 'kimono', False),
+             ('RA_B1_Cloth1_AP_MIC', 'ALTERNATE', skin.option['kimono'], 'kimono', False),
+             *pads,
+             ('RA_B1_Cloth2_MIC', 'PRIMARY', skin.main['wraps'], 'wraps', True),
+             ('RA_B1_Cloth2_AP_MIC', 'PRIMARY', skin.option['wraps'], 'wraps', True),
+             ('RA_B1_Cloth3_MIC', 'PRIMARY', skin.band, 'band', True),
+             ('RA_B1_Leather_MIC', 'PRIMARY', skin.hood, 'hood', True)]
+    for mic, layer, target, zone, desat in cases:
         want = r.lin(target) ** (1 / 2.2) * 255
-        got = np.array(plan[mic]['PRIMARY_AlbedoTint'][:3]) / np.array(skin.gain.get(mic, (1, 1, 1)))
-        assert np.allclose(screen(got, r.LIT[zone], desat), want, atol=1.5), mic
-        if 'ALTERNATE_AlbedoTint' in plan[mic]:
-            assert plan[mic]['ALTERNATE_AlbedoTint'] == plan[mic]['PRIMARY_AlbedoTint']
+        got = np.array(plan[mic][f'{layer}_AlbedoTint'][:3]) / np.array(skin.gain.get(mic, (1, 1, 1)))
+        assert np.allclose(screen(got, r.LIT[zone], desat), want, atol=1.5), (mic, layer)
+        assert (plan[mic].get(f'{layer}_AlbedoTintDesaturate') == 1.0) == desat, (mic, layer)
+    for mic in ('RA_B1_Cloth3_MIC', 'RA_B1_Leather_MIC'):
+        assert plan[mic]['ALTERNATE_AlbedoTint'] == plan[mic]['PRIMARY_AlbedoTint']
+
+
+def test_pads_are_rope_straw_or_night_and_lightning():
+    # Решения пользователя: 10.12.2026 — солома жгута в обеих расцветках, 11.12.2026 — у «Лиловой бури» «ночь +
+    # молния» краской атласа, 14.12.2026 — у её второго игрока пояс и наплечники «Аметист».
+    assert (CRIMSON.pads, CRIMSON.pads_paint) == ('#484126', None)
+    assert VIOLET.pads_paint == ('#26252c', '#5538c4')
+    assert (VIOLET.option_pads, VIOLET.option_belt) == ('#302545', '#322154')
+    assert (CRIMSON.option_pads, CRIMSON.option_belt) == (None, None)
+    for skin in (CRIMSON, SAME_VIOLET):
+        plan = r.costume_plan(skin)
+        assert plan['RA_B1_Cloth1_MIC']['PRIMARY_AlbedoTint'] == plan['RA_B1_Cloth1_AP_MIC']['PRIMARY_AlbedoTint']
+
+
+def test_pads_paint_hands_the_atlas_through_the_layer():
+    plan, plain = r.costume_plan(SAME_VIOLET), r.costume_plan(dataclasses.replace(SAME_VIOLET, pads_paint=None))
+    for mic in ('RA_B1_Cloth1_MIC', 'RA_B1_Cloth1_AP_MIC'):
+        assert plan[mic]['PRIMARY_AlbedoTint'] == (1.0, 1.0, 1.0, 1.0)
+        assert plan[mic]['PRIMARY_AlbedoTintDesaturate'] == 0.0
+        assert plan[mic]['ALTERNATE_AlbedoTint'] == plain[mic]['ALTERNATE_AlbedoTint']
+    assert {k: v for k, v in plan.items() if 'Cloth1' not in k} == {k: v for k, v in plain.items() if 'Cloth1' not in k}
+
+
+def test_frame_look_of_the_old_pads_is_their_old_albedo():
+    # Через свет кадра 17 вид прежней пластины переводится обратно в альбедо, с которым она была снята.
+    albedo = r.lin(r.PADS_SCREEN) / r.pads_light()
+    assert albedo @ r.LUMA == pytest.approx(r.lin(r.PADS_ALBEDO) @ r.LUMA)
+
+
+def test_pads_paint_splits_plates_from_the_trim_and_keeps_the_shading():
+    navy, straw = np.array([36, 44, 64.]), np.array([155, 140, 81.])
+    shade = 0.5 ** (1 / 2.2)                       # вдвое темнее в линейном свете
+    rgb = np.array([navy] * 6 + [navy * shade] + [straw] * 4 + [straw * shade] + [(navy + straw) / 2])
+    plate, kant = r.lin('#26252c'), r.lin('#5538c4')
+    out = r.pads_paint_rgb(rgb, plate, kant).astype('f8')
+    assert np.allclose(out[0], r.srgb(plate), atol=1)
+    assert np.allclose(out[7], r.srgb(kant), atol=1)
+    assert np.allclose(r.lin(out[6]), plate / 2, rtol=0.08)
+    assert np.allclose(r.lin(out[11]), kant / 2, rtol=0.08)
+    mid = r.lin(out[12])
+    assert (mid > np.minimum(r.lin(out[0]), r.lin(out[7])) - 1e-3).all() and (mid < np.maximum(r.lin(out[0]), r.lin(out[7])) + 1e-3).all()
+    with pytest.raises(ValueError, match='не делятся'):
+        r.pads_paint_rgb(np.array([navy] * 3), plate, kant)
+
+
+def test_pads_paint_needs_the_gear_package():
+    with pytest.raises(ValueError, match='нет наплечников'):
+        r.repaint_pads(Package.load(CHAR), ('#26252c', '#5538c4'))
+
+
+def test_costume_layers_follow_the_mask():
+    rgb, red, blue = r.lin('#484126'), (2.0, 0.0, 0.0, 1.0), (0.0, 0.0, 3.0, 1.0)
+    grey = rgb @ r.SHADER_LUMA
+    out = r.costume_layers([rgb] * 5, np.array([0, 0.25, 0.5, 0.75, 1]), red, blue, (1.0, 1.0))
+    assert np.allclose(out[0], (2 * grey, 0, 0)) and np.allclose(out[2], rgb) and np.allclose(out[4], (0, 0, 3 * grey))
+    assert np.allclose(out[1], (out[0] + out[2]) / 2) and np.allclose(out[3], (out[2] + out[4]) / 2)
+    assert np.allclose(r.costume_layers(rgb, 0, red, blue, (0.0, 0.0)), (2 * rgb[0], 0, 0))
+
+
+SILVER = dataclasses.replace(SAME_VIOLET, pads_paint=None, option_belt='#43434d')
+
+
+def test_option_pads_tint_only_the_second_player():
+    skin = dataclasses.replace(SAME_VIOLET, option_pads='#303137')
+    plan, plain = r.costume_plan(skin), r.costume_plan(SAME_VIOLET)
+    got = plan.pop('RA_B1_Cloth1_AP_MIC')
+    was = plain.pop('RA_B1_Cloth1_AP_MIC')
+    assert plan == plain and got['ALTERNATE_AlbedoTint'] == was['ALTERNATE_AlbedoTint']
+    plate = r.costume_layers(r.lin(VIOLET.pads_paint[0]), 0, got['PRIMARY_AlbedoTint'], got['ALTERNATE_AlbedoTint'],
+                             (got['PRIMARY_AlbedoTintDesaturate'], 0.0))
+    assert np.allclose(r.srgb(plate), (0x30, 0x31, 0x37), atol=1)
+    with pytest.raises(ValueError, match='option_pads'):
+        r.costume_plan(dataclasses.replace(skin, pads_paint=None))
+
+
+def belt_look(pkg, option):
+    """{деталь: (альбедо точек, параметры слоя)} по формуле шейдера и материалу в слоте меша."""
+    gl = r._gear_lib()
+    tex = gl.read_textures(pkg, ['Raiden_B_DIFF', 'Raiden_B_Pmsk'])
+    diff, pmsk = (np.asarray(tex[n].convert('RGBA')) for n in ('Raiden_B_DIFF', 'Raiden_B_Pmsk'))
+    body = gl.Edit.load(pkg, gl.BODY)
+    materials = next(t for t in body.mesh.tags if t.name == 'Materials')
+    names = {e.name for e in pkg.exports}
+    original = np.asarray(gl.read_textures(Package.load(CHAR), ['Raiden_B_Pmsk'])['Raiden_B_Pmsk'].convert('RGBA'))
+    parts = dict(zip(('rope', 'collar'), r.belt_parts(body, original[..., 2])))
+    masks = {i: gl.texel_mask(body.UV[:, :2], body.tris[gl.section_rows(body, i)], diff.shape[0]) for i in (0, 1)}
+    out = {}
+    for part, slot, mask in (('kimono', 0, masks[0]), ('wraps', 1, masks[1]), ('rope', 3, parts['rope']),
+                             ('collar', 3, parts['collar'])):
+        mic = pkg.exports[struct.unpack_from('<i', pkg.data, materials.value + 4 + 4 * slot)[0] - 1].name
+        if option and mic.replace('_MIC', '_AP_MIC') in names:
+            mic = mic.replace('_MIC', '_AP_MIC')
+        vectors, scalars = mm.vector_params(pkg, mic), mm.scalar_params(pkg, mic)
+        color = r.costume_layers(
+            r._from_srgb(diff[mask][:, :3]), pmsk[mask][:, 2] / 255,
+            *(vectors.get(f'{k}_AlbedoTint', (1, 1, 1, 1)) for k in ('PRIMARY', 'ALTERNATE')),
+            [scalars.get(f'{k}_AlbedoTintDesaturate', 0.0) for k in ('PRIMARY', 'ALTERNATE')])
+        layer = 'ALTERNATE' if np.median(pmsk[mask][:, 3]) > 127 else 'PRIMARY'
+        weave = mm._param_slots(pkg, mic, 'TextureParameterValues')[f'{layer}_DetailNormalMap']
+        params = {k: round(scalars.get(f'{layer}_{k}', r.COSTUME_DEFAULTS.get(f'ALTERNATE_{k}', 0.0)), 4)
+                  for k in r.BELT_LAYER}
+        out[part] = (r._to_srgb(color).astype(int), dict(
+            params, weave=struct.unpack_from('<i', pkg.data, weave)[0],
+            shade=tuple(vectors.get(f'{layer}_Detail_Tint', (1, 1, 1, 1)))))
+    return out
+
+
+@pytest.fixture(scope='module')
+def belts():
+    out = []
+    for skin in (dataclasses.replace(SILVER, option_belt=None), SILVER):
+        pkg = Package.load(CHAR)
+        r.paint_char(pkg, skin)
+        out.append(pkg)
+    return out
+
+
+@pytest.mark.parametrize('option', [False, True], ids=['основная', 'option'])
+def test_split_belt_recolours_only_the_rope_of_the_second_player(belts, option):
+    before, after = (belt_look(pkg, option) for pkg in belts)
+    for part in ('kimono', 'wraps', 'collar') + (() if option else ('rope',)):
+        off = np.abs(after[part][0] - before[part][0]).max(1)
+        assert np.median(off) <= 1 and (off > 8).mean() < 0.02, part
+        assert after[part][1] == before[part][1], part     # блеск и рисунок ткани прежние
+    assert after['rope'][1] == before['rope'][1]
+    if option:
+        rope = after['rope'][0]
+        assert (np.ptp(rope[:, :2], axis=1) <= 2).all() and (rope[:, 2] >= rope[:, 0]).all()   # серый с синевой
+        old = r.lin(before['rope'][0]) @ r.SHADER_LUMA
+        want = old[:, None] * r.lin(SILVER.option_belt) / (r.lin(r.ROPE) @ r.SHADER_LUMA)
+        assert np.abs(rope - [r.srgb(c) for c in want]).max() <= 6
+
+
+def test_split_belt_leaves_the_kimono_clean_next_to_the_collar(belts):
+    """Краска кимоно белая: B меньше 255 из общего блока сжатия дал бы на нём светлые точки."""
+    before, after = (belt_look(pkg, False)['kimono'][0].max(1) for pkg in belts)
+    assert (after > before + 8).sum() <= 40
+
+
+def test_split_belt_changes_the_slot_like_the_game_does(belts):
+    pkg = belts[1]
+    body = r._gear_lib().Edit.load(pkg, 'Raiden_B')
+    materials = next(t for t in body.mesh.tags if t.name == 'Materials')
+    refs = struct.unpack_from('<8i', pkg.data, materials.value + 4)
+    assert refs[r.BELT_SLOT] == refs[1] == mm.object_ref(pkg, 'RA_B1_Cloth2_MIC')
+    assert [x.material for x in body.mesh.sections] == [0, 1, 2, 3, 4, 7, 5, 6]
+    extra = changed_exports(pkg)[0] - changed_exports(belts[0])[0]
+    assert extra == {('Raiden_B', 'SkeletalMesh'), ('Raiden_B_DIFF', 'Texture2D'), ('Raiden_B_Pmsk', 'Texture2D')}
+
+
+def test_belt_layer_is_the_layer_the_belt_had():
+    have = mm.scalar_params(Package.load(CHAR), 'RA_B1_Cloth3_MIC')
+    assert {k: round(have.get(f'PRIMARY_{k}', 0.0), 4) for k in r.BELT_LAYER} == r.BELT_LAYER
 
 
 def test_gain_corrects_only_its_material():
@@ -94,15 +255,16 @@ def test_char_costume_params(char_crimson):
             got = sca[k] if isinstance(v, float) else vec[k]
             assert got == pytest.approx(v, rel=1e-6), (mic, k)
     orig = Package.load(CHAR)
-    # Убраны только скаляры, равные умолчанию базового материала; остальные на месте.
+    # Убраны только скаляры, равные умолчанию базового материала, и разрешённые ROOM; остальные на месте.
     for mic in r.costume_plan(CRIMSON):
         before, after = mm.scalar_params(orig, mic), mm.scalar_params(pkg, mic)
         for k, v in before.items():
             if k in after:
                 assert after[k] == v or 'Desaturate' in k
-            else:
+            elif k not in r.ROOM.get(mic, ()):
                 assert r.COSTUME_DEFAULTS[k] == pytest.approx(v)
         assert mm.get_object_refs(pkg, mic, 'Parent') == mm.get_object_refs(orig, mic, 'Parent')
+    assert 'PRIMARY_DetailNormal_Tiling' not in mm.scalar_params(pkg, 'RA_B1_Cloth1_MIC')
     # Пояс: места хватило на GUID всем добавленным, кроме переименованного обесцвечивания ALTERNATE (оно всегда без
     # GUID); у капюшона места меньше, и GUID сняты со всех четырёх.
     assert guids(pkg, 'RA_B1_Cloth3_MIC') == {'PRIMARY_AlbedoTint': True, 'ALTERNATE_AlbedoTint': True,

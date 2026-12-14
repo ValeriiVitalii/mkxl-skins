@@ -1,13 +1,15 @@
 """Два скина турнирного Рейдена (CHAR_Raiden_B): «Багровый монах» с красными молниями и «Лиловая буря» с
-пурпурными. Цвета выбраны на листе skins/concepts/raiden-tournament/sheet_final.jpg (варианты final_1_red и
-final_2_violet): каждый цвет — то, как освещённая часть зоны выглядит на экране.
+молниями индиго. Цвета выбраны на листе skins/concepts/raiden-tournament/sheet_final.jpg (варианты final_1_red и
+final_2_violet), у «Лиловой бури» потом заменены по кадрам из игры: каждый цвет — то, как освещённая часть зоны
+выглядит на экране.
 
 Покраска — функции пакет -> пакет того же размера (PAINTERS). Поэтому они лягут и поверх пакета с экипировкой:
 сначала геометрия, потом краска. Так собирает пункты меню set1_skins.py; пункты отсюда — тестовые.
 
 Что красится:
-- CHAR_Raiden_B: оттенки кимоно, обмоток, пояса с воротом, капюшона (основная окраска и Option), свечение
-  глаз; кромка вспышек тела FX_EdgeColor — только с --edge, лёд в полосе по телу Вытеснителя — только с
+- CHAR_Raiden_B: оттенки кимоно, наплечников набора (солома, слой PRIMARY ткани кимоно; с Skin.pads_paint —
+  краска пластин и канта прямо в атласе), обмоток, пояса с
+  воротом, капюшона (основная окраска и Option), свечение глаз; кромка вспышек тела FX_EdgeColor — только с --edge, лёд в полосе по телу Вытеснителя — только с
   --grey-ice (серая текстура) или --red-ice (код шейдеров).
   Шляпа остаётся соломенной (см. Skin.hat);
 - CHAR_Raiden_A, _C, _I — только с --edge, --grey-ice или --red-ice: та же кромка и тот же лёд. Наборы вспышек
@@ -44,7 +46,7 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.abspath(os.path.join(HERE, '..', '..', 'tools'))
@@ -70,7 +72,10 @@ LUMA = np.array((0.2126, 0.7152, 0.0722))
 # (1.5, 0.1, 0.1) и обесцвечиванием по модели выходят (62, 18, 18), в игре (60, 20, 21); Option-кимоно с 0.349 —
 # (122, 128, 132) против (115, 123, 130).
 LIT = {'kimono': (196, 206, 212), 'wraps': (38, 48, 64), 'band': (63, 68, 77), 'hat': (127, 118, 81),
-       'hood': (67, 73, 82)}
+       'hood': (67, 73, 82),
+       # Наплечников на кадре нет: краска пластин в атласе (gear_pads.NAVY), как и цель Skin.pads — краска жгута.
+       # Обе под одним светом, поэтому оттенок по ним даёт наплечникам вид жгута.
+       'pads': (36, 44, 64)}
 
 
 @dataclass
@@ -99,6 +104,17 @@ class Skin:
     red_ice: bool = False
     # MIC -> поправка оттенка по каналам по кадру из игры, где модель промахнулась.
     gain: dict = dataclasses.field(default_factory=dict)
+    # Наплечники набора (heroes/raiden/research/raiden-gear/gear_pads.py): под ними Pmsk.B = 0, и их красит слой
+    # PRIMARY у RA_B1_Cloth1. Решение пользователя 10.12.2026 — солома жгута: средний DIFF гребней жгута.
+    pads: str = '#484126'
+    # Наплечники краской атласа вместо оттенка (repaint_pads): (пластины, кант со стежками) — вид освещённых частей
+    # на кадре 17, как на листе build/concepts/violet-pads-combos.jpg. Атлас общий, у второго игрока они те же.
+    pads_paint: tuple = None
+    # Только второй игрок. option_pads — вид пластин на кадре 17: оттенок с обесцвечиванием поверх pads_paint, поэтому
+    # кант выходит того же тона, светлее пластин. option_belt — краска гребней жгута (у соломы ROPE): жгут переезжает
+    # на материал обмоток, у которого есть _AP_ (split_belt).
+    option_pads: str = None
+    option_belt: str = None
 
 
 SKINS = {
@@ -107,9 +123,16 @@ SKINS = {
                     '#161616', '#2d261f', '#1c1a1a', 'final_1_red',
                     # При оттенке около 25 модель врёт: 9.12 обмотки вышли (245, 239, 230) вместо (206, 183, 163).
                     gain={'RA_B1_Cloth2_AP_MIC': (0.68, 0.56, 0.47)}),
-    'violet': Skin('raiden-colors-test-violet', 'Лиловая буря (тест)', '#c020ff',
-                   {'kimono': '#29282f', 'wraps': '#541f7e'}, {'kimono': '#88868f', 'wraps': '#3b1354'},
-                   '#3c1458', '#39303c', '#1c1a20', 'final_2_violet'),
+    # Решение пользователя 10.12.2026 по кадрам из игры: молнии индиго, обмотки «Молнии, глубокие» (оттенок молний
+    # на кадре #5538c4, в 0,22 его света), пояс и кант прежние лиловые; у второго игрока кимоно «Полночь», наручи и
+    # поножи чёрные. Прежние цвета (на листе final_2_violet): молнии #c020ff, обмотки #541f7e, затем «Ночное индиго»
+    # #262c6e; Option — кимоно #88868f, обмотки #3b1354. Наплечники — «Ночь + молния» (решение 11.12.2026 по пробе в
+    # игре): пластины тёмные, кант и стежки цвета молний на кадре; до того солома жгута. Пояс и наплечники второго
+    # игрока — «Аметист» (решение 14.12.2026 по пробе в игре); у первого пояс — солома.
+    'violet': Skin('raiden-colors-test-violet', 'Лиловая буря (тест)', '#5a18ff',
+                   {'kimono': '#29282f', 'wraps': '#2b1c62'}, {'kimono': '#1c2648', 'wraps': '#1c1c22'},
+                   '#3c1458', '#39303c', '#1c1a20', 'final_2_violet', pads_paint=('#26252c', '#5538c4'),
+                   option_pads='#302545', option_belt='#322154'),
 }
 
 # Скаляры, которые MIC костюма задают равными умолчанию CHAR_Costume_MAT (Startup.xxx, все 20 копий; промежуточный
@@ -119,6 +142,10 @@ COSTUME_DEFAULTS = {'PRIMARY_DetailNormal_Blend': 1.0, 'PRIMARY_Roughness': 0.55
                     'ALTERNATE_Roughness': 0.5, 'ALTERNATE_Specularity': 0.5, 'ALTERNATE_Metallic': 0.0,
                     'ALTERNATE_SpecularTint': 0.0}
 TINT_TEMPLATES = ['RA_B1_Cloth2_AP_MIC', 'RA_B1_Cloth1_AP_MIC']
+# Скаляры не по умолчанию, которые всё же можно убрать ради места. У RA_B1_Cloth1 слой PRIMARY лежит только под
+# наплечниками набора и наполовину на полоске со швом сзади на пятках (B = 126): без скаляра рисунок ткани на них
+# мельче, 50 повторов детальной нормали вместо 60. Иначе обесцвечивание наплечников не помещается.
+ROOM = {'RA_B1_Cloth1_MIC': ('PRIMARY_DetailNormal_Tiling',)}
 
 EDGE_OLD = (0.75, 1.25, 1.5, 0.0)
 # Пакеты других костюмов с копиями наборов вспышек тела (см. начало файла).
@@ -167,12 +194,38 @@ SCENE_LIGHTS = {'MwyActorFactoryFXLight': (45, 135, 255), 'MwyActorFactoryPointL
 def lin(hex_or_rgb):
     rgb = hex_or_rgb
     if isinstance(rgb, str):
-        rgb = tuple(int(rgb.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4))
+        rgb = _rgb(rgb)
     return (np.asarray(rgb, np.float64) / 255.0) ** 2.2
+
+
+def _rgb(h):
+    return tuple(int(h.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def srgb(linear):
     return tuple(int(round(255 * min(max(c, 0.0), 1.0) ** (1 / 2.2))) for c in linear)
+
+
+# Кадр 17 (скриншот пользователя 10.12.2026, «Лиловая буря»): освещённая пластина наплечника (81, 74, 44) при
+# альбедо lin('#484126') — оттенок соломы с обесцвечиванием по краске пластины (gear_pads.NAVY = LIT['pads']).
+# Отношение яркостей — свет этого места кадра, им вид на кадре переводится в альбедо. Светлый кант (230, 218, 136)
+# для этого не годится: его сжимает тональная кривая.
+PADS_SCREEN = (81, 74, 44)
+PADS_ALBEDO = '#484126'
+PADS_CORE = 100      # Pmsk.B ядра наплечников (там 0); полоска шва на пятках — 126
+PADS_NEAR = 3        # точек от ядра: край наплечника, где B уже между 100 и 255
+PADS_BLEED = 8       # разгон краски в пустое место атласа, как у экипировки (gear_pads.BLEED_PX)
+# Обесцвечивание CHAR_Costume_MAT: веса яркости из кода шейдера, по линейному цвету. Подобранные в игре оттенки
+# считаны с LUMA, менять их нельзя: изменится вид готовых расцветок.
+SHADER_LUMA = np.array((0.3, 0.59, 0.11))
+ROPE = '#484126'     # средний DIFF гребней жгута; на кадре 19 у второго игрока они (116, 111, 86)
+BELT_SLOT = 3        # слот материала и секция пояса: жгут, ворот, кант фартука
+# Слой PRIMARY у RA_B1_Cloth3_MIC — его видно на поясе и вороте (Pmsk.A = 0). Этими значениями split_belt заполняет
+# слой ALTERNATE материала обмоток, свободный: у обмоток A = 0 и B = 0.
+BELT_LAYER = {'DetailNormal_Tiling': 50.0, 'Roughness': 0.6, 'Specularity': 0.3, 'Subsurface': 1.0,
+              'Metallic': 0.0, 'DetailAO_Blend': 0.25, 'SpecularTint': 0.75}
+WRAPS_MICS = ('RA_B1_Cloth2_MIC', 'RA_B1_Cloth2_AP_MIC')
+WARM = 20            # кант и стежки экипировки — солома: R > B + WARM, пластины синие
 
 
 def tint(target, lit, desaturate):
@@ -190,19 +243,207 @@ def lightning_rgb(skin):
     return tuple(float(x) for x in c / c.max())
 
 
+def pads_light():
+    return float(lin(PADS_SCREEN) @ LUMA / (lin(PADS_ALBEDO) @ LUMA))
+
+
+def pads_paint_rgb(rgb, plate, kant):
+    """Новая краска точек наплечника: rgb — [k, 3] краска атласа (синие пластины, соломенный кант и стежки
+    экипировки), plate и kant — альбедо пластины и канта, линейные. Доля канта в точке — по цветности между медианой
+    тёплых точек (кант) и остальных (пластины); тени, швы и рисунок ткани — отношением яркости точки к яркости той же
+    смеси медиан."""
+    rgb = np.asarray(rgb, 'f8')
+    warm = rgb[:, 0] > rgb[:, 2] + WARM
+    if warm.all() or not warm.any():
+        raise ValueError('у наплечника нет либо канта, либо пластин: точки не делятся по цвету')
+    ref = np.stack([np.median(rgb[~warm], 0), np.median(rgb[warm], 0)])
+    chroma = lambda x: x / np.maximum(x.sum(-1, keepdims=True), 1e-6)  # noqa: E731
+    d = chroma(ref[1]) - chroma(ref[0])
+    w = np.clip((chroma(rgb) - chroma(ref[0])) @ d / (d @ d), 0, 1)[:, None]
+    lum = lin(ref) @ LUMA
+    shade = (lin(rgb) @ LUMA)[:, None] / ((1 - w) * lum[0] + w * lum[1])
+    out = shade * ((1 - w) * np.asarray(plate) + w * np.asarray(kant))
+    return np.round(np.clip(out, 0, 1) ** (1 / 2.2) * 255).astype('u1')
+
+
+def _gear_lib():
+    gear = os.path.join(HERE, 'research', 'raiden-gear')
+    if gear not in sys.path:
+        sys.path.insert(0, gear)
+    import gear_lib
+    return gear_lib
+
+
+def repaint_pads(pkg, paint):
+    """Пластины и кант наплечников набора в Raiden_B_DIFF (Skin.pads_paint), пакет с экипировкой. Наплечник —
+    точки секции ткани кимоно со слоем PRIMARY (Pmsk.B < 255) не дальше PADS_NEAR от ядра (B < PADS_CORE): полоска
+    шва на пятках (B = 126) так не попадает. Краска разгоняется в пустое место атласа, как у экипировки, иначе на
+    дальних мипах у края проступит прежняя солома."""
+    gl = _gear_lib()
+    diff, pmsk = 'Raiden_B_DIFF', 'Raiden_B_Pmsk'
+    tex = gl.read_textures(pkg, [diff, pmsk])
+    a = np.asarray(tex[diff].convert('RGBA')).copy()
+    b = np.asarray(tex[pmsk].convert('RGBA'))[..., 2]
+    if b.shape != a.shape[:2]:
+        raise ValueError(f'{pmsk} {b.shape}, а {diff} {a.shape[:2]}')
+    body, hat = gl.Edit.load(pkg, gl.BODY), gl.Edit.load(pkg, gl.HAT)
+    size = a.shape[0]
+    sec = gl.texel_mask(body.UV[:, :2], body.tris[gl.section_rows(body, 0)], size)
+    # Раскрытие убирает одиночные точки с низким B на краях островов: у оригинала их две (B 61 и 93).
+    core = Image.fromarray((sec & (b < PADS_CORE)).astype('u1') * 255)
+    core = np.asarray(core.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))) > 0
+    if not core.any():
+        raise ValueError('в пакете нет наплечников набора (Pmsk.B < 100 в ткани кимоно): красить нечего')
+    near = Image.fromarray(core.astype('u1') * 255).filter(ImageFilter.MaxFilter(2 * PADS_NEAR + 1))
+    near = np.asarray(near) > 0
+    mask = sec & (b < 255) & near
+    plate, kant = (lin(h) / pads_light() for h in paint)
+    a[mask, :3] = pads_paint_rgb(a[mask, :3], plate, kant)
+    rows = np.concatenate([gl.section_rows(body, i) for i in range(5)])   # секции на Raiden_B_DIFF
+    covered = gl.texel_mask(body.UV[:, :2], body.tris[rows], size) | gl.texel_mask(hat.UV[:, :2], hat.tris, size)
+    ao = a[..., 3].copy()
+    full = gl.bleed(a, mask, covered, PADS_BLEED)
+    a[..., 3] = ao          # в альфе затенение: разгон усреднил бы его, а краска его не меняет
+    blocks = gl.write_textures(pkg, {diff: Image.fromarray(a)})[diff]
+    return (f'{diff}: наплечники — пластины {paint[0]}, кант и стежки {paint[1]} (вид на кадре 17), альбедо '
+            f'{srgb(plate)} и {srgb(kant)}; точек {int(mask.sum())}, с разгоном {int(full.sum())}, блоков BC7 {blocks}')
+
+
+def costume_layers(rgb, b, primary, alternate, desaturate):
+    """Альбедо ткани CHAR_Costume_MAT, как в его пиксельном шейдере: rgb — [..., 3] линейная краска атласа, b —
+    Pmsk.B 0..1, оттенки и обесцвечивание (PRIMARY, ALTERNATE). B = 0 — оттенок PRIMARY, 0,5 — краска атласа без
+    оттенка, 1 — ALTERNATE."""
+    rgb, b = np.asarray(rgb, 'f8'), np.asarray(b, 'f8')[..., None]
+    grey = (rgb @ SHADER_LUMA)[..., None]
+    first, second = ((rgb + d * (grey - rgb)) * np.asarray(t[:3]) for t, d in zip((primary, alternate), desaturate))
+    out = first + np.clip(2 * b, 0, 1) * (rgb - first)
+    return out + np.clip(2 * b - 1, 0, 1) * (second - out)
+
+
+def _from_srgb(v):
+    v = np.asarray(v, 'f8') / 255
+    return np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+
+
+def _to_srgb(v):
+    v = np.clip(v, 0, 1)
+    return np.round(255 * np.where(v <= 0.0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - 0.055)).astype('u1')
+
+
+def belt_parts(body, b):
+    """(жгут, остальное) — маски точек секции пояса. Делятся острова развёртки: под жгутом Pmsk.B около 126, под
+    воротом и кантом — у краёв шкалы."""
+    gl = _gear_lib()
+    uv, tris, size = body.UV[:, :2], body.tris[gl.section_rows(body, BELT_SLOT)], b.shape[0]
+    root = {}
+
+    def find(v):
+        while root.setdefault(v, v) != v:
+            v = root[v]
+        return v
+    for t in tris.tolist():
+        for v in t[1:]:
+            root[find(v)] = find(t[0])
+    island = np.array([find(t[0]) for t in tris.tolist()])
+    parts = [np.zeros_like(b, bool), np.zeros_like(b, bool)]
+    for i in np.unique(island):
+        m = gl.texel_mask(uv, tris[island == i], size)
+        share = ((b[m] > 110) & (b[m] < 145)).mean()
+        if 0.1 < share < 0.9:
+            raise ValueError(f'остров пояса из {int((island == i).sum())} треугольников: жгут это или ворот, по '
+                             f'Pmsk.B не понять ({share:.0%} точек около 126)')
+        parts[0 if share > 0.5 else 1] |= m
+    if not parts[0].any() or (parts[0] & parts[1]).any():
+        raise ValueError('в секции пояса нет жгута набора или он делит точки атласа с воротом')
+    return parts
+
+
+def split_belt(pkg):
+    """Пояс, который красится у второго игрока отдельно (Skin.option_belt), пакет с экипировкой. У
+    RA_B1_Cloth3_MIC нет _AP_-копии, поэтому в слот пояса ставится материал обмоток RA_B1_Cloth2_MIC: один материал
+    в двух слотах есть и у игры (Scorpion_P, JaxJr_O). Его слой ALTERNATE костюм уже получил от costume_plan:
+    параметры слоя PRIMARY прежнего материала и оттенок жгута у _AP_.
+
+    Жгут: B = 255 — оттенок ALTERNATE, у основной окраски он 1. Ворот и кант: B = 128 — краска атласа без оттенка, а
+    прежний оттенок переносится в саму краску. A = 255 у обоих — слой ALTERNATE блеска и рисунка ткани.
+
+    В блоках BC7, где рядом чужие детали (кимоно), у ворота B = 255 и A = 0, как у кимоно: краска кимоно белая, и B меньше 255,
+    затёкший из общего блока, дал бы на нём светлые точки. У второго игрока такая кромка получает оттенок жгута, но с
+    обесцвечиванием по тёмной краске ворота выходит тёмной."""
+    gl = _gear_lib()
+    old = 'RA_B1_Cloth3_MIC'
+    tints, scalars = mm.vector_params(pkg, old), mm.scalar_params(pkg, old)
+    diff, pmsk = 'Raiden_B_DIFF', 'Raiden_B_Pmsk'
+    tex = gl.read_textures(pkg, [diff, pmsk])
+    a, p = (np.asarray(tex[n].convert('RGBA')).copy() for n in (diff, pmsk))
+    body, hat = gl.Edit.load(pkg, gl.BODY), gl.Edit.load(pkg, gl.HAT)
+    size = a.shape[0]
+    rope, rest = belt_parts(body, p[..., 2])
+    belt = rope | rest
+    others = np.concatenate([gl.section_rows(body, i) for i in range(5) if i != BELT_SLOT])
+    others = gl.texel_mask(body.UV[:, :2], body.tris[others], size) | gl.texel_mask(hat.UV[:, :2], hat.tris, size)
+    if (belt & others).any():
+        raise ValueError(f'{int((belt & others).sum())} точек пояса общие с другими деталями: перекрасятся и они')
+
+    a[rest, :3] = _to_srgb(costume_layers(
+        _from_srgb(a[rest, :3]), p[rest, 2] / 255, tints['PRIMARY_AlbedoTint'], tints['ALTERNATE_AlbedoTint'],
+        (scalars['PRIMARY_AlbedoTintDesaturate'], scalars['ALTERNATE_AlbedoTintDesaturate'])))
+
+    def blocks_of(m):
+        return np.kron(gl.pool_mask(m, size // 4), np.ones((4, 4), bool)) > 0
+    shared = blocks_of(others)
+    p[rope, 2], p[rest, 2] = 255, 128
+    p[belt, 3] = 255
+    for img, painted in ((a, rest), (p, belt)):
+        old_img = img.copy()
+        gl.bleed(img, painted, others | belt, PADS_BLEED)
+        img[shared & ~belt] = old_img[shared & ~belt]
+        if img is a:
+            img[..., 3] = old_img[..., 3]       # в альфе затенение: разгон усреднил бы его
+    # И пустые точки этих блоков: с одним B на весь блок сжатие хранит его без потерь.
+    edge = shared & blocks_of(rest) & ~others
+    p[edge, 2], p[edge, 3] = 255, 0
+    blocks = gl.write_textures(pkg, {diff: Image.fromarray(a), pmsk: Image.fromarray(p)})
+
+    weave = mm._param_slots(pkg, old, 'TextureParameterValues')['PRIMARY_DetailNormalMap']
+    weave = struct.unpack_from('<i', pkg.data, weave)[0]
+    for mic in WRAPS_MICS:
+        at = mm._param_slots(pkg, mic, 'TextureParameterValues')['ALTERNATE_DetailNormalMap']
+        was = struct.unpack_from('<i', pkg.data, at)[0]
+        struct.pack_into('<i', pkg.data, at, weave)
+        for slot in mm._ref_slots(pkg, mic, 'ReferencedTextures'):
+            if struct.unpack_from('<i', pkg.data, slot)[0] == was:
+                struct.pack_into('<i', pkg.data, slot, weave)
+    materials = next(t for t in body.mesh.tags if t.name == 'Materials')
+    at = materials.value + 4 + 4 * BELT_SLOT
+    if struct.unpack_from('<i', pkg.data, at)[0] != mm.object_ref(pkg, old):
+        raise ValueError(f'в слоте {BELT_SLOT} меша не {old}')
+    struct.pack_into('<i', pkg.data, at, mm.object_ref(pkg, WRAPS_MICS[0]))
+    return (f'пояс на {WRAPS_MICS[0]}: точек жгута {int(rope.sum())}, ворота и канта {int(rest.sum())}; '
+            f'блоков BC7 {blocks}')
+
+
 def costume_plan(skin):
-    """MIC -> {параметр: значение}. Оба слоя (PRIMARY и ALTERNATE) получают один оттенок, чтобы цвет не зависел
-    от того, какой слой где лежит: в оригинале Option красит кимоно через ALTERNATE, а обмотки — через PRIMARY.
+    """MIC -> {параметр: значение}.
+
+    У ткани RA_B1_Cloth1 слой выбирает Pmsk.B (проба 10.12.2026): кимоно (B = 255) красит ALTERNATE, наплечники
+    набора (B = 0) — PRIMARY. У пояса и капюшона слои по B не разобраны: оба слоя получают один оттенок, чтобы цвет
+    не зависел от того, какой слой где лежит.
 
     Капюшон и шляпа — один материал RA_B1_Leather_MIC, но шляпу он не красит (см. Skin.hat): оттенок по капюшону.
     """
     def both(t):
         return {'PRIMARY_AlbedoTint': t, 'ALTERNATE_AlbedoTint': t}
     desat = {'PRIMARY_AlbedoTintDesaturate': 1.0, 'ALTERNATE_AlbedoTintDesaturate': 1.0}
-    # У кимоно нет места на обесцвечивание; ткань почти белая, оттенок по каналам ложится и так.
+    # Наплечники в атласе синие: солома ложится только с обесцвечиванием, светлый кант выходит светлой соломой.
+    # Кимоно — без него: ткань почти белая, оттенок по каналам ложится и так.
+    pads = {'PRIMARY_AlbedoTint': tint(skin.pads, LIT['pads'], True), 'PRIMARY_AlbedoTintDesaturate': 1.0}
+    if skin.pads_paint:
+        # Краска уже в атласе (repaint_pads): слой отдаёт её как есть.
+        pads = {'PRIMARY_AlbedoTint': (1.0, 1.0, 1.0, 1.0), 'PRIMARY_AlbedoTintDesaturate': 0.0}
     plan = {
-        'RA_B1_Cloth1_MIC': both(tint(skin.main['kimono'], LIT['kimono'], False)),
-        'RA_B1_Cloth1_AP_MIC': both(tint(skin.option['kimono'], LIT['kimono'], False)),
+        'RA_B1_Cloth1_MIC': dict(pads, ALTERNATE_AlbedoTint=tint(skin.main['kimono'], LIT['kimono'], False)),
+        'RA_B1_Cloth1_AP_MIC': dict(pads, ALTERNATE_AlbedoTint=tint(skin.option['kimono'], LIT['kimono'], False)),
         # Обмотки целиком на PRIMARY: так их красит оригинальный Option.
         'RA_B1_Cloth2_MIC': {'PRIMARY_AlbedoTint': tint(skin.main['wraps'], LIT['wraps'], True),
                              'PRIMARY_AlbedoTintDesaturate': 1.0},
@@ -215,6 +456,20 @@ def costume_plan(skin):
         for k, v in plan[mic].items():
             if k.endswith('AlbedoTint'):
                 plan[mic][k] = tuple(round(c * g, 4) for c, g in zip(v[:3], gain)) + v[3:]
+    if skin.option_pads:
+        if not skin.pads_paint:
+            raise ValueError(f'{skin.id}: option_pads — оттенок поверх pads_paint, без неё краски в атласе нет')
+        grey = float(lin(skin.pads_paint[0]) @ SHADER_LUMA)
+        plan['RA_B1_Cloth1_AP_MIC'].update(
+            PRIMARY_AlbedoTint=tuple(round(float(c), 4) for c in lin(skin.option_pads) / grey) + (1.0,),
+            PRIMARY_AlbedoTintDesaturate=1.0)
+    if skin.option_belt:
+        layer = {f'ALTERNATE_{k}': v for k, v in BELT_LAYER.items()}
+        plan['RA_B1_Cloth2_MIC'].update(layer, ALTERNATE_Detail_Tint=(1.0, 1.0, 1.0, 1.0))
+        rope = float(lin(ROPE) @ SHADER_LUMA)
+        plan['RA_B1_Cloth2_AP_MIC'].update(
+            layer, ALTERNATE_AlbedoTint=tuple(round(float(c), 4) for c in lin(skin.option_belt) / rope) + (1.0,),
+            ALTERNATE_AlbedoTintDesaturate=1.0)
     return plan
 
 
@@ -229,7 +484,7 @@ def _new_param(pkg, name, value):
 
 
 def set_params(pkg, mic, values):
-    """Задать параметры MIC: имеющиеся — на месте, недостающие — добавить за счёт скаляров по умолчанию."""
+    """Задать параметры MIC: имеющиеся — на месте, недостающие — добавить за счёт скаляров по умолчанию и ROOM."""
     have_v = _slots(pkg, mic, 'VectorParameterValues')
     have_s = _slots(pkg, mic, 'ScalarParameterValues')
     new = {}
@@ -242,7 +497,8 @@ def set_params(pkg, mic, values):
             new[name] = _new_param(pkg, name, value)
     if new:
         scalars = mm.scalar_params(pkg, mic)
-        drop = [k for k, v in scalars.items() if k in COSTUME_DEFAULTS and abs(v - COSTUME_DEFAULTS[k]) < 1e-6]
+        drop = [k for k, v in scalars.items()
+                if k in ROOM.get(mic, ()) or k in COSTUME_DEFAULTS and abs(v - COSTUME_DEFAULTS[k]) < 1e-6]
         mm.add_params(pkg, mic, new, drop)
     return sorted(new)
 
@@ -349,6 +605,10 @@ def paint_char(pkg, skin):
         added = set_params(pkg, mic, values)
         report.append(f'{mic}: ' + ', '.join(f'{k}={v}' for k, v in values.items())
                       + (f' (добавлены {", ".join(added)})' if added else ''))
+    if skin.pads_paint:
+        report.append(repaint_pads(pkg, skin.pads_paint))
+    if skin.option_belt:
+        report.append(split_belt(pkg))
     effects, frozen = paint_effects(pkg, skin)
     if frozen:
         raise ValueError(f'шейдеры льда задевают замороженные байты: {frozen}')
