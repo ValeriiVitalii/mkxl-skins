@@ -79,7 +79,7 @@ FileStamps g_preview_stamps;
 float g_preview_scale = 0;
 
 // Sizes at scale 1 of the two places a preview is drawn at; each gets its own texture of about that size.
-const float kThumb = 52, kSlotW = 233, kSlotH = 312;
+const float kThumb = 52, kSlotW = 233, kSlotH = 312, kSlotGap = 13;
 const char* const kThumbKey = "|thumb";
 
 // Render thread only.
@@ -199,16 +199,18 @@ void load_job() {
         g_preview_scale = scale;
     }
     for (const Skin& s : *skins) {
-        for (const fs::path& file : {s.preview, s.preview_option}) {
+        for (const fs::path& file : {s.preview, s.preview_option, s.preview_both}) {
             if (file.empty() || !g_preview_stamps.changed(file)) continue;
             Image img;
             if (!decode_image(file, &img)) {
                 log_line("preview not readable: " + file.u8string());
                 continue;
             }
+            bool both = file == s.preview_both;
             Image thumb = img;
+            if (both) keep_left_half(&thumb);  // the middle of the picture is the empty arena between the fighters
             shrink(&thumb, static_cast<int>(kThumb * scale), static_cast<int>(kThumb * scale));
-            shrink(&img, static_cast<int>(kSlotW * scale), static_cast<int>(kSlotH * scale));
+            shrink(&img, static_cast<int>((both ? 2 * kSlotW + kSlotGap : kSlotW) * scale), static_cast<int>(kSlotH * scale));
             decoded[file.u8string() + kThumbKey] = std::move(thumb);
             decoded[file.u8string()] = std::move(img);
         }
@@ -497,7 +499,7 @@ void draw_skins(const Line& line, const std::vector<Choice>& choices, size_t tar
         float width = ImGui::GetContentRegionAvail().x;
         float text_w = width - 2 * pad - thumb - gap - (now ? u(16) : 0);
         ImVec2 title_size = st::text_size(f.body, c.title, text_w);
-        std::string sub = now ? kNow[c.skin != nullptr] : !c.skin ? "Костюм как в игре" : c.skin->preview_option.empty() ? "" : "Две окраски";
+        std::string sub = now ? kNow[c.skin != nullptr] : !c.skin ? "Костюм как в игре" : c.skin->preview_option.empty() && c.skin->preview_both.empty() ? "" : "Две окраски";
         float text_h = title_size.y + (sub.empty() ? 0 : f.small->FontSize + u(2));
         ImVec2 size(width, std::max(thumb, text_h) + 2 * pad);
         ImVec2 p = ImGui::GetCursorScreenPos();
@@ -510,7 +512,7 @@ void draw_skins(const Line& line, const std::vector<Choice>& choices, size_t tar
 
         if (g_shown ? *g_shown == c.id : i == target) dl->AddRectFilled(p, p + size, col(st::kRaised), u(9));
         ImVec2 t0 = p + ImVec2(pad, std::floor((size.y - thumb) * 0.5f)), t1 = t0 + ImVec2(thumb, thumb);
-        if (const Texture* t = c.skin ? texture(c.skin->preview, kThumbKey) : nullptr) {
+        if (const Texture* t = c.skin ? texture(c.skin->preview_both.empty() ? c.skin->preview : c.skin->preview_both, kThumbKey) : nullptr) {
             st::picture(dl, *t, t0, t1, u(6), 0, IM_COL32_WHITE);
         } else {
             dl->AddRectFilled(t0, t1, col(st::kBorder), u(6));
@@ -554,7 +556,7 @@ void draw_view(const Line& line, const Choice& c, bool now, bool modified, bool 
     st::text(dl, f.small, ImVec2(origin.x, y), st::kTextDim, st::fit_text(f.small, sub, w));
     y += f.small->FontSize + u(13);
 
-    float action_h = u(36), caption_h = f.small->FontSize + u(7), gap = u(13);
+    float action_h = u(36), caption_h = f.small->FontSize + u(7), gap = u(kSlotGap);
     float slot_w = std::floor((w - gap) * 0.5f);
     float slot_h = std::max(u(40), std::min(std::floor(slot_w * 1.34f), bottom - action_h - u(14) - caption_h - y));
     auto placeholder = [&](ImVec2 a, ImVec2 b, const char* text) {
@@ -562,19 +564,28 @@ void draw_view(const Line& line, const Choice& c, bool now, bool modified, bool 
         ImVec2 ts = st::text_size(f.small, text);
         st::text(dl, f.small, ImFloor((a + b - ts) * 0.5f), st::kLabel, text);
     };
-    auto slot = [&](int i, const fs::path& file, const char* caption) {
-        ImVec2 a(origin.x + i * (slot_w + gap), y), b = a + ImVec2(slot_w, slot_h);
+    auto shot = [&](ImVec2 a, ImVec2 b, const fs::path& file) {
         if (const Texture* t = texture(file))
             st::picture(dl, *t, a, b, u(11), 0.7f, IM_COL32_WHITE);
         else
             placeholder(a, b, "Нет картинки");
-        st::text(dl, f.small, ImVec2(a.x, b.y + u(7)), st::kTextDim, caption);
+    };
+    auto slot_x = [&](int i) { return origin.x + i * (slot_w + gap); };
+    auto caption = [&](int i, const char* text) {
+        st::text(dl, f.small, ImVec2(slot_x(i), y + slot_h + u(7)), st::kTextDim, text);
     };
     if (!c.skin) {
         placeholder(ImVec2(origin.x, y), ImVec2(origin.x + w, y + slot_h), "Костюм как в игре, без скина");
     } else {
-        slot(0, c.skin->preview, "Основная окраска");
-        if (!c.skin->preview_option.empty()) slot(1, c.skin->preview_option, "Окраска по Option");
+        bool both = !c.skin->preview_both.empty(), option = !c.skin->preview_option.empty();
+        if (both) {
+            shot(ImVec2(origin.x, y), ImVec2(origin.x + w, y + slot_h), c.skin->preview_both);
+        } else {
+            shot(ImVec2(origin.x, y), ImVec2(origin.x + slot_w, y + slot_h), c.skin->preview);
+            if (option) shot(ImVec2(slot_x(1), y), ImVec2(slot_x(1) + slot_w, y + slot_h), c.skin->preview_option);
+        }
+        caption(0, "Основная окраска");
+        if (both || option) caption(1, "Окраска по Option");
     }
 
     ImVec2 ap(origin.x, bottom - action_h);

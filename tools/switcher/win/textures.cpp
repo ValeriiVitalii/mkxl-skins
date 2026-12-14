@@ -1,5 +1,7 @@
 #include "textures.h"
 
+#include <algorithm>
+
 #include "fsutil.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -44,6 +46,16 @@ void shrink(Image* image, int width, int height) {
         image->height = h;
         image->rgba = std::move(out);
     }
+}
+
+void keep_left_half(Image* image) {
+    int w = image->width / 2;
+    if (w == 0) return;
+    size_t row = static_cast<size_t>(w) * 4, stride = static_cast<size_t>(image->width) * 4;
+    for (int y = 1; y < image->height; ++y)
+        std::copy_n(image->rgba.begin() + y * stride, row, image->rgba.begin() + y * row);
+    image->width = w;
+    image->rgba.resize(row * image->height);
 }
 
 Texture upload_texture(ID3D11Device* device, const Image& image) {

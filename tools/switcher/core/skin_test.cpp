@@ -35,6 +35,7 @@ TEST_CASE("skins: two valid skins load, service folders are skipped") {
     CHECK(skins[0].hero_title == "Герой Tremor");
     CHECK(skins[0].preview == dir.path() / "a-skin" / "preview.jpg");
     CHECK(skins[0].preview_option.empty());
+    CHECK(skins[0].preview_both.empty());
     REQUIRE(skins[0].packages.size() == 1);
     const PackageEntry& e = skins[0].packages[0];
     CHECK(e.file == "CHAR_Tremor_A.xxx");
@@ -99,6 +100,18 @@ TEST_CASE("skins: duplicate id keeps the first folder") {
     REQUIRE(skins.size() == 1);
     CHECK(skins[0].dir == dir.path() / "one");
     CHECK(mentions(problems, "two"));
+}
+
+TEST_CASE("skins: one picture of both colours is found next to or instead of the two separate ones") {
+    TempDir dir;
+    write_skin(dir.path(), "a-skin", "a", "Raiden", {pkg("CHAR_Raiden_B.xxx", 1)});
+    write_bytes(dir.path() / "a-skin" / "preview_both.jpg", {1, 2, 3});
+    std::vector<std::string> problems;
+    std::vector<Skin> skins = load_skins(dir.path(), &problems);
+    CHECK(problems.empty());
+    REQUIRE(skins.size() == 1);
+    CHECK(skins[0].preview_both == dir.path() / "a-skin" / "preview_both.jpg");
+    CHECK(skins[0].preview.empty());
 }
 
 TEST_CASE("skins: folder with spaces and Cyrillic loads the same way") {

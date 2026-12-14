@@ -20,6 +20,8 @@ bool decode_image(const std::filesystem::path& file, Image* out);
 // drawn several times smaller than its texture shimmers.
 void shrink(Image* image, int width, int height);
 
+void keep_left_half(Image* image);
+
 struct Texture {
     ImTextureID id = 0;  // ID3D11ShaderResourceView*, what the ImGui DX11 backend expects
     int width = 0, height = 0;

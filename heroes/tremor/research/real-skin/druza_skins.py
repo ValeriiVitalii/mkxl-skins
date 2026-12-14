@@ -21,6 +21,7 @@ import numpy as np
 from donor import ROOT        # первым: добавляет корень проекта в путь импорта
 import build_druza
 import build_set1_belt
+import make_preview
 import mkx_material
 import skinpatch
 from druza_paint import CRYSTAL_RGB
@@ -181,7 +182,7 @@ def pack(out_dir, skin_id, title, char_path, base=None, skins_dir=DIST, previews
         if file != CHAR:
             shutil.copyfile(os.path.join(skins_dir, base['id'], e['patch']), os.path.join(out_dir, e['patch']))
             packages[file] = dict(e)
-    for name in ('preview.jpg', 'preview_option.jpg'):
+    for name in make_preview.NAMES:
         frame, dst = os.path.join(previews_dir, skin_id, name), os.path.join(out_dir, name)
         if os.path.isfile(frame):
             shutil.copyfile(frame, dst)

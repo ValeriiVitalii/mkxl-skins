@@ -61,6 +61,7 @@ std::string read_skin(const fs::path& dir, Skin& skin) {
     std::error_code ec;
     if (fs::is_regular_file(dir / "preview.jpg", ec)) skin.preview = dir / "preview.jpg";
     if (fs::is_regular_file(dir / "preview_option.jpg", ec)) skin.preview_option = dir / "preview_option.jpg";
+    if (fs::is_regular_file(dir / "preview_both.jpg", ec)) skin.preview_both = dir / "preview_both.jpg";
     return "";
 }
 

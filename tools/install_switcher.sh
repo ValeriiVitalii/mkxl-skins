@@ -31,7 +31,13 @@ done
 mkdir -p "$GAME/Skins/_originals"
 changed=
 for menu in "${MENUS[@]}"; do
-    rsync -a --itemize-changes "$menu/" "$GAME/Skins/" | grep -q . && changed=1
+    for dir in "$menu"/*/; do
+        id=$(basename "$dir")
+        # Пробные пункты (-test- в id) ставят по одному и только по просьбе: docs/skin-pitfalls.md, раздел 10.
+        case "$id" in _*|*-test-*) continue ;; esac
+        [ -f "$dir/skin.json" ] || continue
+        if [ -n "$(rsync -a --itemize-changes "$dir" "$GAME/Skins/$id/")" ]; then changed=1; fi
+    done
 done
 [ -n "$changed" ] && echo "Скины: обновлены" || echo "Скины: без изменений"
 

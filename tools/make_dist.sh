@@ -39,7 +39,8 @@ for meta_path in sorted(glob.glob(os.path.join(skins, '*', 'skin.json'))):
     if missing:
         sys.exit(f'{os.path.basename(d)}: нет {", ".join(missing)}')
     # без превью окно пишет «Нет картинки», скин при этом ставится
-    note = '' if os.path.isfile(os.path.join(d, 'preview.jpg')) else '  (без превью)'
+    shots = ('preview_both.jpg', 'preview.jpg')
+    note = '' if any(os.path.isfile(os.path.join(d, n)) for n in shots) else '  (без превью)'
     print(f'  {meta["id"]}: {meta["title"]}{note}')
 PY
 

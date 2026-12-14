@@ -38,3 +38,21 @@ def test_mirror_frame_gives_main_and_option_previews(tmp_path):
     assert main.getpixel((384, 512))[0] > 150
     assert option.getpixel((384, 512))[2] > 150
     assert sorted(out) == ['preview.jpg', 'preview_option.jpg']
+
+
+def test_one_picture_of_both_fighters_fills_the_panel(tmp_path):
+    frame = Image.new('RGB', (2000, 1084), 'black')
+    frame.paste((200, 0, 0), (200, 80, 800, 1040))
+    frame.paste((0, 0, 200), (1150, 80, 1750, 1040))
+    src = tmp_path / 'mirror.png'
+    frame.save(src)
+
+    out = make_preview.make_both(str(src), str(tmp_path / 'raiden-x'), (200, 10, 1750, 1060))
+
+    both = Image.open(tmp_path / 'raiden-x' / 'preview_both.jpg')
+    assert out == ['preview_both.jpg'] and set(out) < set(make_preview.NAMES)
+    assert both.size == make_preview.SIZE_BOTH
+    w, h = both.size
+    # Основная окраска целиком в левой половине: из неё окно режет миниатюру.
+    assert both.getpixel((w // 4, h // 2))[0] > 150 and both.getpixel((3 * w // 4, h // 2))[2] > 150
+    assert max(both.getpixel((w // 2, h // 2))) < 30

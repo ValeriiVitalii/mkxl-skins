@@ -13,7 +13,9 @@ struct PackageEntry {
 
 struct Skin {
     std::string id, title, hero_id, hero_title;
-    std::filesystem::path dir, preview, preview_option;  // previews are empty when the files are missing
+    // Previews are empty when the files are missing. preview_both is one picture of a mirror match, the main colours
+    // on the left and Option on the right; it stands for the other two.
+    std::filesystem::path dir, preview, preview_option, preview_both;
     std::vector<PackageEntry> packages;
 };
 
