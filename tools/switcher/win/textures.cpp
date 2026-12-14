@@ -30,22 +30,24 @@ bool decode_image(const std::filesystem::path& file, Image* out) {
     return ok;
 }
 
+void halve(Image* image) {
+    int w = image->width / 2, h = image->height / 2;
+    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4);
+    const uint8_t* src = image->rgba.data();
+    size_t stride = static_cast<size_t>(image->width) * 4;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (int c = 0; c < 4; ++c) {
+                const uint8_t* p = src + (2 * y) * stride + (2 * x) * 4 + c;
+                out[(static_cast<size_t>(y) * w + x) * 4 + c] = static_cast<uint8_t>((p[0] + p[4] + p[stride] + p[stride + 4] + 2) / 4);
+            }
+    image->width = w;
+    image->height = h;
+    image->rgba = std::move(out);
+}
+
 void shrink(Image* image, int width, int height) {
-    while (image->width / 2 >= width && image->height / 2 >= height) {
-        int w = image->width / 2, h = image->height / 2;
-        std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4);
-        const uint8_t* src = image->rgba.data();
-        size_t stride = static_cast<size_t>(image->width) * 4;
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-                for (int c = 0; c < 4; ++c) {
-                    const uint8_t* p = src + (2 * y) * stride + (2 * x) * 4 + c;
-                    out[(static_cast<size_t>(y) * w + x) * 4 + c] = static_cast<uint8_t>((p[0] + p[4] + p[stride] + p[stride + 4] + 2) / 4);
-                }
-        image->width = w;
-        image->height = h;
-        image->rgba = std::move(out);
-    }
+    while (image->width / 2 >= width && image->height / 2 >= height) halve(image);
 }
 
 void keep_left_half(Image* image) {

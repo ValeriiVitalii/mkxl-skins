@@ -19,6 +19,9 @@ bool decode_image(const std::filesystem::path& file, Image* out);
 // Halves the picture while it stays at least width x height. The overlay's sampler has no mipmaps, and a picture
 // drawn several times smaller than its texture shimmers.
 void shrink(Image* image, int width, int height);
+// One step of shrink(). An odd last row or column is dropped, so every pixel left covers exactly two by two of the
+// picture's own, counted from its top left corner.
+void halve(Image* image);
 
 void keep_left_half(Image* image);
 

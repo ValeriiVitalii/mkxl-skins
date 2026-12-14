@@ -117,6 +117,71 @@ inline void write_skin(const std::filesystem::path& skins, const std::string& fo
     write_text(dir / "skin.json", meta.dump(2));
 }
 
+// Writes a kit the way tools/skin_kit.py does: one file of the game, the set "set1" of three items, "back" hanging on
+// "pads", and the palettes "default" and "red". result(items, palette) gives the file for a combination. The pool holds
+// the bytes every result brings, the patches take them from there.
+struct FakeKit {
+    std::string file = "P1.xxx";
+    std::vector<uint8_t> original;
+    nlohmann::json meta;
+
+    static std::vector<std::vector<std::string>> subsets() {
+        return {{}, {"pads"}, {"belt"}, {"pads", "belt"}, {"pads", "back"}, {"pads", "belt", "back"}};
+    }
+
+    std::vector<uint8_t> result(const std::vector<std::string>& items, const std::string& palette) const {
+        std::vector<uint8_t> out = original;
+        auto mark = [&](size_t at, uint8_t value) { std::fill_n(out.begin() + at, 3000, value); };
+        for (const std::string& i : items) mark(i == "pads" ? 10000 : i == "belt" ? 20000 : 30000, static_cast<uint8_t>(i[0]));
+        if (palette != "default") mark(40000, 0xCC);
+        return out;
+    }
+
+    void write(const std::filesystem::path& skins, const std::string& folder, const std::string& hero_id = "Tremor") {
+        using nlohmann::json;
+        std::vector<uint8_t> pool, patches;
+        json results = json::array(), builds = json::array();
+        for (const auto& items : subsets())
+            for (const std::string palette : {"default", "red"}) {
+                if (items.empty() && palette == "default") continue;
+                std::vector<uint8_t> res = result(items, palette), patch = patch_header(original.size(), res.size(), 2);
+                for (size_t a = 0; a < res.size(); a += 1000) {
+                    size_t n = std::min<size_t>(1000, res.size() - a);
+                    bool same = std::equal(res.begin() + a, res.begin() + a + n, original.begin() + a);
+                    patch.push_back(same ? 1 : 4);
+                    put<uint64_t>(patch, same ? a : pool.size());
+                    put<uint32_t>(patch, static_cast<uint32_t>(n));
+                    if (!same) pool.insert(pool.end(), res.begin() + a, res.begin() + a + n);
+                }
+                patch.push_back(0);
+                builds.push_back({{"set", items.empty() ? "" : "set1"}, {"items", items}, {"palette", palette},
+                                  {"files", {{file, results.size()}}}});
+                results.push_back({{"sha256", sha(res)}, {"patch", {patches.size(), patch.size()}}});
+                patches.insert(patches.end(), patch.begin(), patch.end());
+            }
+        for (json& r : results) r["patch"][0] = r["patch"][0].get<size_t>() + pool.size();
+        json needs = json::array({"pads"}), none = json::array();
+        meta = {{"format", 2}, {"id", folder}, {"hero_id", hero_id}, {"hero_title", "Герой " + hero_id},
+                {"costume", "A"}, {"costume_title", "Основной"}, {"data", "kit.bin"}, {"pool", pool.size()},
+                {"palettes", {{{"id", "default"}, {"title", "Стандартная"}, {"colors", {"#010203", "#000000", "#ffffff"}}},
+                              {{"id", "red"}, {"title", "Красная"}, {"colors", {"#ff0000", "#000000", "#ffffff"}}}}},
+                {"sets", {{{"id", "set1"}, {"title", "Гроза"},
+                           {"items", {{{"id", "pads"}, {"title", "Наплечники"}, {"note", "На плечах"}, {"needs", none}},
+                                      {{"id", "belt"}, {"title", "Пояс"}, {"note", ""}, {"needs", none}},
+                                      {{"id", "back"}, {"title", "Щитки"}, {"note", ""}, {"needs", needs}}}}}}},
+                {"files", {{file, {{"size", original.size()}, {"original_sha256", sha(original)}, {"results", results}}}}},
+                {"builds", builds}};
+        std::vector<uint8_t> data = pool;
+        data.insert(data.end(), patches.begin(), patches.end());
+        write_bytes(skins / folder / "kit.bin", data);
+        save(skins, folder);
+    }
+
+    void save(const std::filesystem::path& skins, const std::string& folder) const {
+        write_text(skins / folder / "skin.json", meta.dump());
+    }
+};
+
 inline std::vector<uint8_t> changed(const std::vector<uint8_t>& data, size_t at, uint8_t value) {
     std::vector<uint8_t> out = data;
     std::fill(out.begin() + at, out.begin() + std::min(out.size(), at + 3000), value);

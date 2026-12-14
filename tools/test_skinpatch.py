@@ -63,7 +63,7 @@ def damaged(kind):
     if kind == 'magic':
         patch[:4] = b'XXXX'
     elif kind == 'version':
-        struct.pack_into('<I', patch, 4, 2)
+        struct.pack_into('<I', patch, 4, 3)
     elif kind == 'source_size':
         src = src[:-1]
     elif kind == 'copy_out_of_range':
@@ -79,12 +79,38 @@ def damaged(kind):
         patch = bytearray(struct.pack('<4sIQQ', b'MKXP', 1, len(src), 0) + b'\x09\x00')
     elif kind == 'trailing_bytes':
         patch += b'\x00'
+    elif kind in ('pool_in_version_1', 'pool_out_of_range'):
+        patch = bytearray(struct.pack('<4sIQQ', b'MKXP', 1 if kind == 'pool_in_version_1' else 2, len(src), 10)
+                          + b'\x04' + struct.pack('<QI', 0, 10) + b'\x00')
     return src, bytes(patch)
 
 
 @pytest.mark.parametrize('kind', ['magic', 'version', 'source_size', 'copy_out_of_range', 'truncated',
-                                  'truncated_data', 'result_size', 'unknown_op', 'trailing_bytes'])
+                                  'truncated_data', 'result_size', 'unknown_op', 'trailing_bytes',
+                                  'pool_in_version_1', 'pool_out_of_range'])
 def test_apply_rejects_bad_patches(kind):
     src, patch = damaged(kind)
     with pytest.raises(ValueError):
         skinpatch.apply_patch(src, patch)
+
+
+def test_patches_share_recompressed_blocks_through_the_pool(tmp_path):
+    """Два скина с одной и той же текстурой: её блоки в общем складе один раз, в самих патчах — только раскладка."""
+    out = tmp_path / 'CHAR_Tremor_A.xxx'
+    inject.build(BACKUP_CHAR, V2_SPEC['CHAR_Tremor_A'], V2_DIR, str(out))
+    src, res = open(BACKUP_CHAR, 'rb').read(), out.read_bytes()
+    pool = skinpatch.Pool()
+    first = skinpatch.make_patch(src, res, pool)
+    size = len(pool.data)
+    second = skinpatch.make_patch(src, res, pool)
+    assert first == second and len(pool.data) == size
+    assert len(first) < 64 * 1024 < size < 25 * 2**20
+    assert struct.unpack_from('<I', first, 4)[0] == 2
+    assert skinpatch.apply_patch(src, first, pool.data) == res
+    with pytest.raises(ValueError):
+        skinpatch.apply_patch(src, first)
+
+
+def test_patch_that_needs_no_pool_stays_version_1():
+    src, res = synthetic()
+    assert skinpatch.make_patch(src, res, skinpatch.Pool()) == skinpatch.make_patch(src, res)

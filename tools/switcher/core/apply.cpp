@@ -11,7 +11,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const char* kDone = "Готово. Новый вид — со следующего боя.";
+// The skin is seen only on its costume, the game's own look on any.
+std::string done(const Skin* skin) {
+    if (!skin || skin->costume.empty()) return "Готово. Новый вид — со следующего боя.";
+    return "Готово. Со следующего боя — на костюме «" + skin->costume_title + "».";
+}
 
 struct Item {
     std::string file;
@@ -31,6 +35,20 @@ std::string hash_or_empty(HashCache& cache, const fs::path& file) {
 }
 
 }  // namespace
+
+std::vector<uint8_t> make_result(const Skin& skin, const PackageEntry& entry, const std::vector<uint8_t>& original) {
+    std::vector<uint8_t> patch(entry.patch_length);
+    if (entry.patch_length == 0) {
+        std::string error;
+        if (!read_file(skin.dir / entry.patch, &patch, &error)) throw PatchError(error);
+        return apply_patch(original, patch);
+    }
+    RangeReader file(skin.dir / entry.patch);
+    if (!file.read(entry.patch_offset, patch.size(), patch.data())) throw PatchError("cannot read " + entry.patch);
+    return apply_patch(original, patch, [&](uint64_t offset, size_t length, uint8_t* out) {
+        return offset <= entry.pool_length && length <= entry.pool_length - offset && file.read(offset, length, out);
+    });
+}
 
 ApplyResult apply_choice(const std::vector<Skin>& skins, const std::string& hero_id, const std::string& skin_id,
                          const Paths& paths, HashCache& cache, const std::function<void(const std::string&)>& log,
@@ -75,7 +93,7 @@ ApplyResult apply_choice(const std::vector<Skin>& skins, const std::string& hero
                     for (const PackageEntry& p : active.packages)
                         if (p.file == it.file)
                             return fail(it.file + " уже занят скином «" + active.title + "» героя «" + active.hero_title +
-                                        "». Сначала верните ему «По умолчанию».");
+                                        "». Сначала снимите с него все предметы и выберите «Стандартную».");
         }
     }
 
@@ -104,11 +122,11 @@ ApplyResult apply_choice(const std::vector<Skin>& skins, const std::string& hero
         if (it.current != it.desired) todo.push_back(&it);
     if (todo.empty()) {
         log("nothing to change");
-        return {true, kDone};
+        return {true, done(target)};
     }
 
     // Copies are made only of files that are about to change, and never overwritten: the copy is what
-    // «По умолчанию» and every rollback restore from.
+    // the game's own look and every rollback restore from.
     for (Item* it : todo) {
         if (it->original != paths.asset / it->file) continue;
         fs::path copy = paths.originals / it->file;
@@ -139,15 +157,14 @@ ApplyResult apply_choice(const std::vector<Skin>& skins, const std::string& hero
         temps.clear();
     };
     for (Item* it : todo) {
-        std::vector<uint8_t> data, patch;
+        std::vector<uint8_t> data;
         std::string error;
-        if (!read_file(it->original, &data, &error) ||
-            (it->entry && !read_file(target->dir / it->entry->patch, &patch, &error))) {
+        if (!read_file(it->original, &data, &error)) {
             drop_temps();
             return fail("Не удалось записать файлы: " + error + ". Ничего не изменено.");
         }
         try {
-            if (it->entry) data = apply_patch(data, patch);
+            if (it->entry) data = make_result(*target, *it->entry, data);
         } catch (const PatchError& e) {
             log(std::string("patch error: ") + e.what());
             data.clear();
@@ -155,8 +172,8 @@ ApplyResult apply_choice(const std::vector<Skin>& skins, const std::string& hero
         if (sha256_hex(data.data(), data.size()) != it->desired) {
             drop_temps();
             if (it->entry)
-                return fail("Скин «" + target->title + "» сделан для другой версии игры: " + it->file +
-                            " не совпадает. Ничего не изменено.");
+                return fail("Папка скина «" + target->dir.filename().u8string() + "» повреждена: не собрать " + it->file +
+                            ". Скопируйте её заново. Ничего не изменено.");
             return fail("Сохранённая копия " + it->file + " повреждена. Проверьте целостность файлов в Steam и "
                         "удалите папку Skins/_originals. Ничего не изменено.");
         }
@@ -191,5 +208,5 @@ ApplyResult apply_choice(const std::vector<Skin>& skins, const std::string& hero
                     ". Файлы героя возвращены к оригиналу. Попробуйте из главного меню.");
     }
     log("done");
-    return {true, kDone};
+    return {true, done(target)};
 }

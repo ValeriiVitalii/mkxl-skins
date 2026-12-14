@@ -4,7 +4,8 @@
 #include "pad.h"
 
 namespace {
-constexpr int kEsc = 0x1B, kEnter = 0x0D, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28;
+constexpr int kEsc = 0x1B, kEnter = 0x0D, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28,
+              kSpace = 0x20;
 using Ch = KeyChannel;
 using namespace pad;
 }  // namespace
@@ -79,14 +80,14 @@ TEST_CASE("keys: W pressed in the window moves the focus there, not in the game,
     CHECK_FALSE(keys.hiding('W'));
 }
 
-TEST_CASE("keys: WASD and the arrows are the d-pad, Enter is A") {
+TEST_CASE("keys: WASD and the arrows are the d-pad, Enter is A, Space is X") {
     struct Case {
         int vk;
         uint16_t bit;
     };
     for (Case c : {Case{'W', kDpadUp}, Case{'A', kDpadLeft}, Case{'S', kDpadDown}, Case{'D', kDpadRight},
                    Case{kUp, kDpadUp}, Case{kLeft, kDpadLeft}, Case{kDown, kDpadDown}, Case{kRight, kDpadRight},
-                   Case{kEnter, kA}}) {
+                   Case{kEnter, kA}, Case{kSpace, kX}}) {
         KeyFilter keys;
         CHECK(keys.key(Ch::Message, c.vk, true, true));
         CHECK(keys.nav_buttons() == c.bit);

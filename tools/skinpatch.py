@@ -4,11 +4,16 @@ Format, little-endian: header '<4sIQQ' (b'MKXP', version 1, source_size, result_
   0x01 COPY '<QI' src_offset, length   bytes from the original
   0x02 DATA '<I'  length, then bytes   new bytes
   0x03 ZERO '<I'  length               zero bytes
+  0x04 POOL '<QI' pool_offset, length  bytes from the pool; only in version 2
   0x00 END
 The result is written front to back and must come out exactly result_size long.
 
 Package.save keeps the compressed payload of every untouched block and only moves it, so a patch that finds
 original blocks by content carries just the recompressed ones: about 24 MB instead of the whole package.
+
+A pool (Pool) holds recompressed blocks that many patches share: a kit (skin_kit.py) has a patch for every combination
+of items and palettes, and the combinations differ in a few blocks each. A patch made with a pool is version 2 and is
+applied with the same pool bytes.
 """
 import hashlib
 import struct
@@ -16,9 +21,9 @@ import struct
 from mkx_package import BLOCK, CHUNK_COUNT_OFF, CHUNK_ENTRY, CHUNK_HDR, CHUNK_TABLE_OFF, PACKAGE_TAG
 
 MAGIC = b'MKXP'
-VERSION = 1
+VERSION, POOL_VERSION = 1, 2
 HEADER = struct.Struct('<4sIQQ')
-COPY, DATA, ZERO, END = 1, 2, 3, 0
+COPY, DATA, ZERO, POOL, END = 1, 2, 3, 4, 0
 COPY_ARGS = struct.Struct('<QI')
 LEN_ARG = struct.Struct('<I')
 GAP_PIECE = 4096
@@ -50,16 +55,30 @@ def package_blocks(data):
     return blocks
 
 
+class Pool:
+    def __init__(self):
+        self.data = bytearray()
+        self._index = {}
+
+    def put(self, raw):
+        """Offset of raw in data, added once however many patches need it."""
+        key = hashlib.sha256(raw).digest()
+        if key not in self._index:
+            self._index[key] = len(self.data)
+            self.data += raw
+        return self._index[key]
+
+
 class _Writer:
     def __init__(self):
-        self.ops = []  # [kind, a, b]: COPY (offset, length), DATA (bytearray, None), ZERO (length, None)
+        self.ops = []  # [kind, a, b]: COPY and POOL (offset, length), DATA (bytearray, None), ZERO (length, None)
 
-    def copy(self, offset, length):
+    def copy(self, offset, length, kind=COPY):
         last = self.ops[-1] if self.ops else None
-        if last and last[0] == COPY and last[1] + last[2] == offset:
+        if last and last[0] == kind and last[1] + last[2] == offset:
             last[2] += length
         else:
-            self.ops.append([COPY, offset, length])
+            self.ops.append([kind, offset, length])
 
     def data(self, raw):
         last = self.ops[-1] if self.ops else None
@@ -76,11 +95,12 @@ class _Writer:
             self.ops.append([ZERO, length, None])
 
     def finish(self, source_size, result_size):
-        out = bytearray(HEADER.pack(MAGIC, VERSION, source_size, result_size))
+        version = POOL_VERSION if any(op[0] == POOL for op in self.ops) else VERSION
+        out = bytearray(HEADER.pack(MAGIC, version, source_size, result_size))
         for kind, a, b in self.ops:
-            if kind == COPY:
+            if kind in (COPY, POOL):
                 for start in range(0, b, 0xFFFFFFFF):
-                    out += bytes([COPY]) + COPY_ARGS.pack(a + start, min(b - start, 0xFFFFFFFF))
+                    out += bytes([kind]) + COPY_ARGS.pack(a + start, min(b - start, 0xFFFFFFFF))
             elif kind == DATA:
                 for start in range(0, len(a), 0xFFFFFFFF):
                     piece = a[start:start + 0xFFFFFFFF]
@@ -105,7 +125,7 @@ def _gap(w, source, result, start, end):
             w.data(piece)
 
 
-def make_patch(source, result):
+def make_patch(source, result, pool=None):
     try:
         src_blocks, res_blocks = package_blocks(source), package_blocks(result)
     except ValueError:
@@ -121,6 +141,8 @@ def make_patch(source, result):
         hit = index.get(hashlib.sha1(payload).digest())
         if hit and hit[1] == length and source[hit[0]:hit[0] + length] == payload:
             w.copy(hit[0], length)
+        elif pool is not None and length:
+            w.copy(pool.put(payload), length, POOL)
         else:
             w.data(payload)
         pos = off + length
@@ -128,11 +150,11 @@ def make_patch(source, result):
     return w.finish(len(source), len(result))
 
 
-def apply_patch(source, patch):
+def apply_patch(source, patch, pool=b''):
     if len(patch) < HEADER.size:
         raise ValueError('patch is truncated')
     magic, version, source_size, result_size = HEADER.unpack_from(patch, 0)
-    if magic != MAGIC or version != VERSION:
+    if magic != MAGIC or version not in (VERSION, POOL_VERSION):
         raise ValueError('not a skin patch of a known version')
     if len(source) != source_size:
         raise ValueError(f'original is {len(source)} bytes, the patch expects {source_size}')
@@ -145,14 +167,15 @@ def apply_patch(source, patch):
         pos += 1
         if op == END:
             break
-        if op == COPY:
+        if op == COPY or op == POOL and version == POOL_VERSION:
             if pos + COPY_ARGS.size > len(patch):
                 raise ValueError('patch is truncated')
             offset, length = COPY_ARGS.unpack_from(patch, pos)
             pos += COPY_ARGS.size
-            if offset + length > len(source):
-                raise ValueError('patch copies past the end of the original')
-            piece = source[offset:offset + length]
+            from_ = source if op == COPY else pool
+            if offset + length > len(from_):
+                raise ValueError('patch copies past the end of the ' + ('original' if op == COPY else 'pool'))
+            piece = from_[offset:offset + length]
         elif op in (DATA, ZERO):
             if pos + LEN_ARG.size > len(patch):
                 raise ValueError('patch is truncated')

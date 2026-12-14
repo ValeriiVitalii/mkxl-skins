@@ -14,6 +14,7 @@ uint16_t nav_bit(int vk) {
     case 'A': case 0x25: return pad::kDpadLeft;
     case 'D': case 0x27: return pad::kDpadRight;
     case 0x0D: return pad::kA;
+    case 0x20: return pad::kX;
     default: return 0;
     }
 }

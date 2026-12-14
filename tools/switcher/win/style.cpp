@@ -100,7 +100,8 @@ std::string fit_text(ImFont* font, const std::string& text, float max_width) {
     return dots;
 }
 
-void picture(ImDrawList* dl, const Texture& t, ImVec2 a, ImVec2 b, float rounding, float min_kept, ImU32 tint) {
+void picture(ImDrawList* dl, const Texture& t, ImVec2 a, ImVec2 b, float rounding, float min_kept, ImU32 tint,
+             ImDrawFlags corners) {
     ImVec2 box = b - a;
     float box_ratio = box.x / box.y, ratio = static_cast<float>(t.width) / static_cast<float>(t.height);
     float kept = std::min(box_ratio / ratio, ratio / box_ratio);
@@ -115,14 +116,14 @@ void picture(ImDrawList* dl, const Texture& t, ImVec2 a, ImVec2 b, float roundin
             uv0.y = (1 - kept) * 0.3f;
             uv1.y = uv0.y + kept;
         }
-        dl->AddImageRounded(t.id, a, b, uv0, uv1, col, rounding);
+        dl->AddImageRounded(t.id, a, b, uv0, uv1, col, rounding, corners);
         return;
     }
-    dl->AddRectFilled(a, b, ImGui::GetColorU32(IM_COL32(0, 0, 0, 255)), rounding);
+    dl->AddRectFilled(a, b, ImGui::GetColorU32(IM_COL32(0, 0, 0, 255)), rounding, corners);
     float k = std::min(box.x / t.width, box.y / t.height);
     ImVec2 size(std::floor(t.width * k), std::floor(t.height * k));
     ImVec2 o = a + ImFloor((box - size) * 0.5f);
-    dl->AddImageRounded(t.id, o, o + size, ImVec2(0, 0), ImVec2(1, 1), col, rounding);
+    dl->AddImageRounded(t.id, o, o + size, ImVec2(0, 0), ImVec2(1, 1), col, rounding, corners);
 }
 
 void focus_ring(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float scale) {
@@ -167,7 +168,7 @@ void draw_hints(ImDrawList* dl, ImVec2 left_center, const std::vector<Hint>& hin
             float r = w * 0.5f, dot = 2.6f * scale, reach = r - dot;
             ImVec2 c(x + r, cy);
             const ImVec2 dirs[] = {ImVec2(0, -1), ImVec2(1, 0), ImVec2(0, 1), ImVec2(-1, 0)};
-            int lit = h.kind == Hint::PadDown ? 2 : 1;
+            int lit = h.kind == Hint::PadDown ? 2 : h.kind == Hint::PadLeft ? 3 : 1;
             for (int i = 0; i < 4; ++i) dl->AddCircleFilled(c + dirs[i] * reach, dot, i == lit ? kFocus : kKeyBorder);
         }
         x += w + hint_gap(h, scale);

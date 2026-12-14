@@ -31,6 +31,33 @@ TEST_CASE("patch: roundtrip of a 200 KB change") {
     CHECK(apply_patch(src, simple_patch(src, res)) == res);
 }
 
+TEST_CASE("patch: POOL takes bytes of the kit's shared pool, in version 2 only") {
+    std::vector<uint8_t> src = random_bytes(1000, 1), pool = random_bytes(500, 2);
+    PoolReader reader = [&](uint64_t offset, size_t length, uint8_t* out) {
+        if (offset > pool.size() || length > pool.size() - offset) return false;
+        std::copy_n(pool.begin() + offset, length, out);
+        return true;
+    };
+    auto patch = [&](uint32_t version, uint64_t offset, uint32_t length, uint64_t size) {
+        std::vector<uint8_t> p = patch_header(src.size(), size, version);
+        p.push_back(1);
+        put<uint64_t>(p, 0);
+        put<uint32_t>(p, 5);
+        p.push_back(4);
+        put<uint64_t>(p, offset);
+        put<uint32_t>(p, length);
+        p.push_back(0);
+        return p;
+    };
+    std::vector<uint8_t> expected(src.begin(), src.begin() + 5);
+    expected.insert(expected.end(), pool.begin() + 490, pool.end());
+    CHECK(apply_patch(src, patch(2, 490, 10, 15), reader) == expected);
+    CHECK_THROWS_AS(apply_patch(src, patch(2, 491, 10, 15), reader), PatchError);
+    CHECK_THROWS_AS(apply_patch(src, patch(2, 490, 10, 14), reader), PatchError);
+    CHECK_THROWS_AS(apply_patch(src, patch(2, 490, 10, 15)), PatchError);
+    CHECK_THROWS_AS(apply_patch(src, patch(1, 490, 10, 15), reader), PatchError);
+}
+
 TEST_CASE("patch: damaged patches are refused") {
     std::vector<uint8_t> src = random_bytes(50000, 3);
     std::vector<uint8_t> res = changed(src, 100, 1);
@@ -44,7 +71,7 @@ TEST_CASE("patch: damaged patches are refused") {
     }
     SUBCASE("version") {
         std::vector<uint8_t> p = good;
-        p[4] = 2;
+        p[4] = 3;
         CHECK_THROWS_AS(apply_patch(src, p), PatchError);
     }
     SUBCASE("source size") {

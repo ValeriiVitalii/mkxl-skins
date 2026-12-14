@@ -1199,8 +1199,13 @@ class Model:
         with np.errstate(all='ignore'):
             return P, N, (self.HP - self.T0[h]) @ D[h].T + T1[h], self.HN @ D[h].T
 
-    def shot(self, yaw, center, scale, pose=None, size=(760, 760), pitch=0.0, ss=2, hat=True):
-        """Кадр с текстурой. yaw, pitch — радианы (yaw=0 — спереди), center — см, scale — точек на см."""
+    def shot(self, yaw, center, scale, pose=None, size=(760, 760), pitch=0.0, ss=2, hat=True, flat=None):
+        """Кадр с текстурой. yaw, pitch — радианы (yaw=0 — спереди), center — см, scale — точек на см.
+
+        flat — функция «имя материала секции -> цвет RGB» (у шляпы имя пустое): вместо текстур ровный цвет, и по
+        кадру видно, где какой материал."""
+        def look(name, texture):
+            return texture if flat is None else Image.new('RGB', (4, 4), flat(name))
         P, N, HP, HN = self.posed(pose)
         P, N, UV = P.astype('f4'), N.astype('f4'), self.UV.astype('f4')
         with np.errstate(all='ignore'):
@@ -1210,9 +1215,9 @@ class Model:
                 if any(k in name for k in SKIP_MATERIALS):
                     continue
                 rows = self.tris[sec.base_index // 3:sec.base_index // 3 + sec.triangles]
-                c.draw(P, N, rows, UV, self.eyes if 'Eyes' in name else self.tex)
+                c.draw(P, N, rows, UV, look(name, self.eyes if 'Eyes' in name else self.tex))
             if hat:
-                c.draw(HP.astype('f4'), HN.astype('f4'), self.htris, self.HUV.astype('f4'), self.htex)
+                c.draw(HP.astype('f4'), HN.astype('f4'), self.htris, self.HUV.astype('f4'), look('', self.htex))
         return c.image().resize(size, Image.LANCZOS)
 
 

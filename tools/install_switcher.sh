@@ -23,10 +23,10 @@ else
     echo "Дополнение: установлено в Binaries/Retail"
 fi
 
-# Те же пункты меню, что в архиве для друзей (make_dist.sh): только наборы, расцветки из dist/Skins в меню не идут.
-MENUS=(../heroes/tremor/research/real-skin/build/druza-skins/menu ../heroes/raiden/build/set1-skins/menu)
+# Те же комплекты, что в архиве для друзей (make_dist.sh).
+MENUS=(../heroes/tremor/build/kit/menu ../heroes/raiden/build/kit/menu)
 for menu in "${MENUS[@]}"; do
-    [ -d "$menu" ] || { echo "Нет $menu: сначала соберите пункты наборов (druza_skins.py у Тремора, set1_skins.py у Рейдена)" >&2; exit 1; }
+    ls "$menu"/*/skin.json >/dev/null 2>&1 || { echo "Нет $menu: сначала соберите комплекты (heroes/tremor/tremor_kit.py, heroes/raiden/raiden_kit.py)" >&2; exit 1; }
 done
 mkdir -p "$GAME/Skins/_originals"
 changed=
@@ -36,10 +36,15 @@ for menu in "${MENUS[@]}"; do
         # Пробные пункты (-test- в id) ставят по одному и только по просьбе: docs/skin-pitfalls.md, раздел 10.
         case "$id" in _*|*-test-*) continue ;; esac
         [ -f "$dir/skin.json" ] || continue
-        if [ -n "$(rsync -a --itemize-changes "$dir" "$GAME/Skins/$id/")" ]; then changed=1; fi
+        # --delete: картинки снятых с комплекта предметов не остаются в его папке.
+        if [ -n "$(rsync -a --delete --itemize-changes "$dir" "$GAME/Skins/$id/")" ]; then changed=1; fi
     done
 done
 [ -n "$changed" ] && echo "Скины: обновлены" || echo "Скины: без изменений"
+# До комплектов каждая расцветка набора стояла своей папкой. Вместе с комплектом она видна в окне лишней вкладкой.
+for old in "$GAME/Skins"/{tremor,raiden}-*set1; do
+    [ -d "$old" ] && echo "Старый пункт $(basename "$old"): его заменил комплект, папку можно убрать"
+done
 
 # В _originals попадают только настоящие оригиналы: хеш совпадает с original_sha256 хотя бы одного скина.
 python3 - "$GAME/Skins" backup <<'PY'
@@ -47,7 +52,8 @@ import glob, hashlib, json, os, shutil, sys
 skins, backup = sys.argv[1], sys.argv[2]
 known = {}
 for meta in glob.glob(os.path.join(skins, '*', 'skin.json')):
-    for name, p in json.load(open(meta, encoding='utf-8'))['packages'].items():
+    skin = json.load(open(meta, encoding='utf-8'))
+    for name, p in skin.get('files', skin.get('packages', {})).items():
         known.setdefault(name, set()).add(p['original_sha256'])
 copied = kept = 0
 for name, hashes in sorted(known.items()):

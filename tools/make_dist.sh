@@ -5,10 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 OUT=dist/MKXSkins.zip
-# Расцветку без набора выбрать нельзя, поэтому в меню только пункты наборов: у Тремора их собирает
-# heroes/tremor/research/real-skin/druza_skins.py, у Рейдена — heroes/raiden/set1_skins.py. Расцветки сами в меню
-# не идут: они сырьё для этих пунктов. Источники те же, что в install_switcher.sh.
-SKIN_SOURCES=(../heroes/tremor/research/real-skin/build/druza-skins/menu ../heroes/raiden/build/set1-skins/menu)
+# Комплекты собирают heroes/tremor/tremor_kit.py и heroes/raiden/raiden_kit.py. Источники те же, что в
+# install_switcher.sh.
+SKIN_SOURCES=(../heroes/tremor/build/kit/menu ../heroes/raiden/build/kit/menu)
 
 make -s -C switcher all
 
@@ -19,7 +18,7 @@ mkdir -p "$RETAIL" "$STAGE/MK10/Skins"
 cp switcher/build/MKXSkins.asi switcher/third_party/asi-loader/dinput8.dll "$RETAIL/"
 
 for src in "${SKIN_SOURCES[@]}"; do
-    [ -d "$src" ] || { echo "Нет $src: сначала соберите пункты наборов" >&2; exit 1; }
+    ls "$src"/*/skin.json >/dev/null 2>&1 || { echo "Нет $src: сначала соберите комплекты (tremor_kit.py, raiden_kit.py)" >&2; exit 1; }
     for dir in "$src"/*/; do
         id=$(basename "$dir")
         case "$id" in _*|*-test-*) continue ;; esac
@@ -35,13 +34,23 @@ skins = sys.argv[1]
 for meta_path in sorted(glob.glob(os.path.join(skins, '*', 'skin.json'))):
     d = os.path.dirname(meta_path)
     meta = json.load(open(meta_path, encoding='utf-8'))
-    missing = [e['patch'] for e in meta['packages'].values() if not os.path.isfile(os.path.join(d, e['patch']))]
+    name = os.path.basename(d)
+    if meta['format'] != 2:
+        sys.exit(f'{name}: не комплект (формат {meta["format"]})')
+    end = max(sum(r['patch']) for f in meta['files'].values() for r in f['results'])
+    if os.path.getsize(os.path.join(d, meta['data'])) != end:
+        sys.exit(f'{name}: {meta["data"]} не той длины, что записана в skin.json')
+
+    def files(x):
+        if isinstance(x, dict):
+            yield from ([x['file']] if 'file' in x else [f for v in x.values() for f in files(v)])
+    if 'art' not in meta:
+        sys.exit(f'{name}: нет картинок для окна')
+    missing = [f for f in files(meta['art']) if not os.path.isfile(os.path.join(d, f))]
     if missing:
-        sys.exit(f'{os.path.basename(d)}: нет {", ".join(missing)}')
-    # без превью окно пишет «Нет картинки», скин при этом ставится
-    shots = ('preview_both.jpg', 'preview.jpg')
-    note = '' if any(os.path.isfile(os.path.join(d, n)) for n in shots) else '  (без превью)'
-    print(f'  {meta["id"]}: {meta["title"]}{note}')
+        sys.exit(f'{name}: нет {", ".join(missing)}')
+    items = ', '.join(f'{s["title"]} ({len(s["items"])})' for s in meta['sets'])
+    print(f'  {name}: {meta["title"]}, наборы: {items}, расцветок {len(meta["palettes"])}, сочетаний {len(meta["builds"])}')
 PY
 
 # Блокнот Windows: UTF-8 с BOM и переводы строк CRLF.

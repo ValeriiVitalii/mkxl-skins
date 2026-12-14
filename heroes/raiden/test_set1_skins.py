@@ -157,6 +157,16 @@ def test_option_trim_needs_the_gear_in_the_package(tmp_path):
         s.red_option_pads(ORIG_B, str(tmp_path / 'CHAR_Raiden_B.xxx'))
 
 
+def test_option_without_pads_keeps_the_kimono_tint(tmp_path):
+    shins, out = str(tmp_path / 'shins.xxx'), str(tmp_path / 'CHAR_Raiden_B.xxx')
+    gear_shins.build(shins, gear_lib.ORIG)
+    s.red_option_pads(shins, out, ('shins',))
+    old, new = mkx_package.Package.load(shins), mkx_package.Package.load(out)
+    changed = [a.name for a, b in zip(old.exports, new.exports)
+               if old.data[a.offset:a.offset + a.size] != new.data[b.offset:b.offset + b.size]]
+    assert changed == ['Raiden_B_Pmsk']
+
+
 def test_gear_packages_are_the_three_packages_of_the_gear_item(monkeypatch):
     calls = []
     for fn in ('build_steps', 'script_package', 'ui_package'):

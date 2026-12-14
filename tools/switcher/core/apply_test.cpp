@@ -133,7 +133,7 @@ TEST_CASE("apply 5b: a patch that does not give the promised result is refused")
     Run r(w);
     ApplyResult res = r.choose("Tremor", "d");
     CHECK(!res.ok);
-    CHECK(contains(res.message, "другой версии игры"));
+    CHECK(contains(res.message, "повреждена"));
     CHECK(w.file("P1.xxx") == w.o1);
     CHECK(no_temp_files(w.asset));
 }
@@ -166,7 +166,7 @@ TEST_CASE("apply 7: a package held by another hero's skin is refused") {
     REQUIRE(r.choose("Reptile", "r").ok);
     ApplyResult res = r.choose("Tremor", "a");
     CHECK(!res.ok);
-    CHECK(res.message == "P2.xxx уже занят скином «Скин r» героя «Герой Reptile». Сначала верните ему «По умолчанию».");
+    CHECK(res.message == "P2.xxx уже занят скином «Скин r» героя «Герой Reptile». Сначала снимите с него все предметы и выберите «Стандартную».");
     CHECK(w.file("P1.xxx") == w.o1);
     CHECK(w.file("P2.xxx") == w.r2);
     CHECK(w.file("Q1.xxx") == w.q1);
@@ -194,4 +194,19 @@ TEST_CASE("apply: unknown skin id changes nothing") {
     ApplyResult res = r.choose("Tremor", "zzz");
     CHECK(!res.ok);
     CHECK(w.file("P1.xxx") == w.o1);
+}
+
+TEST_CASE("apply: the message names the costume the skin is seen on, the game's own look needs none") {
+    World w;
+    std::vector<uint8_t> text = read_bytes(w.skins / "a" / "skin.json");
+    nlohmann::json j = nlohmann::json::parse(text.begin(), text.end());
+    j["costume"] = "B";
+    j["costume_title"] = "Турнирный";
+    write_text(w.skins / "a" / "skin.json", j.dump());
+    Run r(w);
+    const char* on_costume = "Готово. Со следующего боя — на костюме «Турнирный».";
+    CHECK(r.choose("Tremor", "a").message == on_costume);
+    CHECK(r.choose("Tremor", "a").message == on_costume);
+    CHECK(r.choose("Tremor", "b").message == kDone);
+    CHECK(r.choose("Tremor", "").message == kDone);
 }

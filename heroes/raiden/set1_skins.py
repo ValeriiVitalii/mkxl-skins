@@ -51,6 +51,7 @@ PALETTES = ('crimson', 'violet')     # ключи r.SKINS, в порядке с�
 CHAR = 'CHAR_Raiden_B'
 SCRIPT = 'Char_Raiden_B_ScriptAssets'
 DIFF, _, PMSK = gear_lib.TEXTURES
+TRIMMED = ('pads', 'bracers', 'shins')      # предметы с соломенной отделкой
 # Пробные строки: расцветка с правкой поверх (поля r.Skin), в меню рядом со строками набора. В игру — только по
 # просьбе пользователя; когда он выберет, правка переезжает в r.SKINS, а строка отсюда удаляется.
 # Запись: ключ -> (ключ r.SKINS, подпись, {поле r.Skin: значение}).
@@ -143,9 +144,10 @@ def gear_packages(root):
             r.SELECT: gear_tests.ui_package('all', root=root)}
 
 
-def straw_texels(pkg):
+def straw_texels(pkg, gear=TRIMMED):
     """bool[2048, 2048]: соломенная отделка (шнуры, кант, стежки, бляха) на наплечниках, наручах и поножах —
-    тёплые точки секций кимоно и обмоток на слое PRIMARY (Pmsk.B < 128), с разгоном краски в пустое место атласа."""
+    тёплые точки секций кимоно и обмоток на слое PRIMARY (Pmsk.B < 128), с разгоном краски в пустое место атласа.
+    gear — какие из TRIMMED надеты: у них отделка обязана найтись."""
     tex = gear_lib.read_textures(pkg, [DIFF, PMSK])
     diff, pmsk = (np.asarray(tex[n].convert('RGBA')).astype(int) for n in (DIFF, PMSK))
     body, hat = gear_lib.Edit.load(pkg, gear_lib.BODY), gear_lib.Edit.load(pkg, gear_lib.HAT)
@@ -154,31 +156,35 @@ def straw_texels(pkg):
                              for i in range(5))
     other = np.any(other, axis=0) | gear_lib.texel_mask(hat.UV[:, :2], hat.tris, size)
     warm = (diff[..., 0] > diff[..., 2] + r.WARM) & (pmsk[..., 2] < 128)
-    for name, mask in (('наплечников', kimono), ('наручей и поножей', wraps)):
-        if not (warm & mask).any():
+    for name, mask, worn in (('наплечников', kimono, 'pads' in gear),
+                             ('наручей и поножей', wraps, 'bracers' in gear or 'shins' in gear)):
+        if worn and not (warm & mask).any():
             raise ValueError(f'в пакете нет соломенной отделки {name}: экипировка не собрана')
     own = warm & (kimono | wraps)
     near = Image.fromarray(own.astype('u1') * 255).filter(ImageFilter.MaxFilter(2 * r.PADS_BLEED + 1))
     return own | warm & ~other & (np.asarray(near) > 0)
 
 
-def red_option_pads(src, dst):
+def red_option_pads(src, dst, gear=TRIMMED):
     """Родные цвета, второй игрок: наплечники того же красного, что его наручи, отделка наплечников, наручей и
     поножей соломенная, как у первого (решения пользователя 14.12.2026). Пластины у всех вещей нарисованы одной
     краской, а наручи красным делает сама игра — оттенком PRIMARY у RA_B1_Cloth2_AP_MIC. Он же ставится на слой PRIMARY
     у RA_B1_Cloth1_AP_MIC, где лежат только наплечники. Под отделкой Pmsk.B = 128 — краска атласа без оттенка.
-    Первого игрока правка не касается: оттенков у его материалов нет."""
+    Первого игрока правка не касается: оттенков у его материалов нет. gear — какие из TRIMMED надеты."""
     pkg = mkx_package.Package.load(src)
-    straw = straw_texels(pkg)
+    straw = straw_texels(pkg, gear)
     pmsk = np.asarray(gear_lib.read_textures(pkg, [PMSK])[PMSK].convert('RGBA')).copy()
     pmsk[straw, 2] = 128
     blocks = gear_lib.write_textures(pkg, {PMSK: Image.fromarray(pmsk)})[PMSK]
+    report = [f'{PMSK}: отделка без оттенка, точек {int(straw.sum())}, блоков BC7 {blocks}']
+    if 'pads' not in gear:
+        pkg.save(dst, target_size=os.path.getsize(src))
+        return report
     bracers = {**mm.vector_params(pkg, 'RA_B1_Cloth2_AP_MIC'), **mm.scalar_params(pkg, 'RA_B1_Cloth2_AP_MIC')}
     values = {k: bracers[k] for k in ('PRIMARY_AlbedoTint', 'PRIMARY_AlbedoTintDesaturate')}
     r.set_params(pkg, 'RA_B1_Cloth1_AP_MIC', values)
     pkg.save(dst, target_size=os.path.getsize(src))
-    return [f'RA_B1_Cloth1_AP_MIC: {values} — как у наручей второго игрока',
-            f'{PMSK}: отделка без оттенка, точек {int(straw.sum())}, блоков BC7 {blocks}']
+    return [f'RA_B1_Cloth1_AP_MIC: {values} — как у наручей второго игрока'] + report
 
 
 def build_item(item, gear, out=BUILD):

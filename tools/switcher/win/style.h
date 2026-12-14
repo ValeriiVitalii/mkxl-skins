@@ -50,7 +50,8 @@ std::string fit_text(ImFont* font, const std::string& text, float max_width);
 
 // The picture fills the box and is cropped around the fighter. When that would cut off more than 1 - min_kept of
 // it (a wide sheet in a tall box), the whole picture is shown on black instead.
-void picture(ImDrawList* dl, const Texture& t, ImVec2 a, ImVec2 b, float rounding, float min_kept, ImU32 tint);
+void picture(ImDrawList* dl, const Texture& t, ImVec2 a, ImVec2 b, float rounding, float min_kept, ImU32 tint,
+             ImDrawFlags corners = 0);
 
 void focus_ring(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float scale);
 void cross(ImDrawList* dl, ImVec2 center, float half, ImU32 color, float thickness);
@@ -59,7 +60,7 @@ void warning(ImDrawList* dl, ImVec2 top_left, float size, ImU32 color);
 // A key cap, the gamepad's face buttons with one of them lit (they are named differently on Xbox and PlayStation
 // pads, their places are the same), or a plain word.
 struct Hint {
-    enum Kind { Key, PadDown, PadRight, Word } kind;
+    enum Kind { Key, PadDown, PadRight, PadLeft, Word } kind;
     std::string text;
 };
 float hints_width(const std::vector<Hint>& hints, float scale);

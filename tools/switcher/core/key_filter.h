@@ -7,7 +7,7 @@
 enum class KeyChannel { Raw, Message };
 
 // Keys the switcher window takes from the game while it is open: Esc closes it, WASD and the arrows move the focus
-// like the d-pad, Enter chooses like A. A key reaches the game twice per press: as raw input and as key messages
+// like the d-pad, Enter chooses like A, Space applies like X. A key reaches the game twice per press: as raw input and as key messages
 // followed by a character message. A press the window takes must reach the game on neither, or the game acts on it
 // too (pause in a fight, back or a step in a menu), even after Esc has hidden the window: every channel keeps hiding
 // it until its own release. A key already held when the window opened stays the game's until released, so the game
@@ -20,7 +20,7 @@ public:
     bool character() const;
     // A polled key state (GetAsyncKeyState) must read as up while any channel hides the key.
     bool hiding(int vk) const;
-    // Keys pressed in the window and not released yet, as d-pad and A bits of PadFrame.
+    // Keys pressed in the window and not released yet, as d-pad, A and X bits of PadFrame.
     uint16_t nav_buttons() const;
     // No release comes after the focus is lost.
     void focus_lost();

@@ -96,3 +96,18 @@ bool write_file(const std::filesystem::path& file, const std::vector<uint8_t>& d
     }
     return ok;
 }
+
+RangeReader::RangeReader(const std::filesystem::path& file) : file_(open_file(file, false)) {}
+
+RangeReader::~RangeReader() {
+    if (file_) std::fclose(file_);
+}
+
+bool RangeReader::read(uint64_t offset, size_t length, uint8_t* out) {
+#ifdef _WIN32
+    if (!file_ || _fseeki64(file_, static_cast<long long>(offset), SEEK_SET) != 0) return false;
+#else
+    if (!file_ || fseeko(file_, static_cast<off_t>(offset), SEEK_SET) != 0) return false;
+#endif
+    return std::fread(out, 1, length, file_) == length;
+}

@@ -32,13 +32,15 @@ static bool g_rtv_failed = false;
 static std::string g_font = "none";
 static PadToggle g_pad_toggle;
 static bool g_pad_active = false;
+static bool g_sony_pad = false;
 static bool g_keyboard_nav = false;  // the window is driven by WASD and Enter rather than a gamepad
 static std::atomic<bool> g_mouse_moved{false};
 static std::atomic<int> g_show_count{0};
 static int g_key_msg_logs = 0, g_nav_logs = 0, g_logged_show = -1;
 static ULONGLONG g_last_frame_tick = 0;
 static uint16_t g_nav_last = 0xFFFF;
-static float g_scale = 1.0f;
+static std::atomic<float> g_scale{1.0f};
+static std::atomic<bool> g_ready{false};
 
 static ID3D11Device* g_device = nullptr;
 static ID3D11DeviceContext* g_context = nullptr;
@@ -62,8 +64,12 @@ void overlay_set_hotkey(int vk) { g_hotkey = vk; }
 bool overlay_visible() { return g_visible; }
 std::string overlay_font() { return g_font; }
 float overlay_scale() { return g_scale; }
+void overlay_wait_ready() {
+    while (!g_ready) Sleep(50);
+}
 ID3D11Device* overlay_device() { return g_device; }
 bool overlay_gamepad_active() { return g_pad_active; }
+bool overlay_sony_pad() { return g_sony_pad; }
 bool overlay_keyboard_nav() { return g_keyboard_nav; }
 int overlay_show_count() { return g_show_count; }
 
@@ -135,7 +141,7 @@ static bool init(IDXGISwapChain* swapchain) {
     }
     g_game_wndproc = reinterpret_cast<WNDPROC>(
         SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&wndproc)));
-    std::snprintf(line, sizeof line, "overlay ready scale=%.2f wndproc=%s", g_scale, g_game_wndproc ? "hooked" : "FAILED");
+    std::snprintf(line, sizeof line, "overlay ready scale=%.2f wndproc=%s", overlay_scale(), g_game_wndproc ? "hooked" : "FAILED");
     log_line(line + std::string(" font=") + g_font);
     return true;
 }
@@ -174,7 +180,7 @@ static void feed_gamepad(const PadFrame& p) {
     const std::pair<ImGuiKey, uint16_t> buttons[] = {
         {ImGuiKey_GamepadStart, pad::kStart},       {ImGuiKey_GamepadBack, pad::kBack},
         {ImGuiKey_GamepadFaceDown, pad::kA},        {ImGuiKey_GamepadFaceRight, pad::kB},
-        {ImGuiKey_GamepadFaceLeft, pad::kX},        {ImGuiKey_GamepadFaceUp, pad::kY},
+        {kPadApply, pad::kX},        {ImGuiKey_GamepadFaceUp, pad::kY},
         {ImGuiKey_GamepadDpadUp, pad::kDpadUp},     {ImGuiKey_GamepadDpadDown, pad::kDpadDown},
         {ImGuiKey_GamepadDpadLeft, pad::kDpadLeft}, {ImGuiKey_GamepadDpadRight, pad::kDpadRight},
         {ImGuiKey_GamepadL1, pad::kL1},             {ImGuiKey_GamepadR1, pad::kR1},
@@ -208,10 +214,9 @@ HRESULT overlay_present(IDXGISwapChain* swapchain) {
     if (g_failed) return S_OK;
     if (!g_inited) {
         g_inited = true;
-        if (!init(swapchain)) {
-            g_failed = true;
-            return S_OK;
-        }
+        g_failed = !init(swapchain);
+        g_ready = true;
+        if (g_failed) return S_OK;
     }
     bool down = (GetAsyncKeyState(g_hotkey) & 0x8000) != 0;
     if (down && !g_key_down) overlay_set_visible(!g_visible);
@@ -225,6 +230,7 @@ HRESULT overlay_present(IDXGISwapChain* swapchain) {
     overlay_set_visible(pr.visible);
     set_game_pad_blocked(pr.block_game);
     set_dinput_blocked(pr.block_game, pad_neutral(pad));
+    if (!pad_neutral(pad)) g_sony_pad = std::any_of(sony.begin(), sony.end(), [](const PadFrame& p) { return !pad_neutral(p); });
     uint16_t keys = keys_nav_buttons();
     if (!pad_neutral(pad) || keys) {
         g_pad_active = true;
