@@ -3,6 +3,7 @@
 #include <dinput.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -229,10 +230,17 @@ BOOL CALLBACK first_pad(LPCDIDEVICEINSTANCEW d, LPVOID ctx) {
     return DIENUM_STOP;
 }
 
+// EnumDevices walks every HID device and can take tens of milliseconds, so the pad is looked for on a thread of
+// its own, never in Present, and never on a timer: at start, after each device change and after the pad is lost.
+IDirectInput8W* g_di = nullptr;                       // search thread only
+std::atomic<HANDLE> g_wake{nullptr};                  // asks the search thread to look again
+std::atomic<IDirectInputDevice8W*> g_found{nullptr};  // an opened pad on its way to the render thread
+std::atomic<bool> g_have_pad{false};                  // a pad is open, in g_found or in g_dev
+int g_search_logs = 0;
+
 // Reader state, render thread only.
-IDirectInput8W* g_di = nullptr;
 IDirectInputDevice8W* g_dev = nullptr;
-int g_frames = 0;
+int g_lost_logs = 0, g_lost_searches = 0;
 int g_raw_logged = 0;
 uint32_t g_last_raw = 0, g_last_pov = 0xFFFFFFFF;
 
@@ -242,17 +250,24 @@ BOOL CALLBACK find_sony(LPCDIDEVICEINSTANCEW d, LPVOID ctx) {
     return DIENUM_STOP;
 }
 
-void open_device(HWND hwnd) {
+// A flaky device can trigger a search every few seconds for the whole session, so its lines are capped.
+void search_log(const std::string& line) {
+    if (g_search_logs >= 40) return;
+    ++g_search_logs;
+    log_line(line);
+}
+
+IDirectInputDevice8W* open_device(HWND hwnd) {
     CreateFn create = create_fn();
     if (!g_di && (!create || FAILED(create(GetModuleHandleW(nullptr), DIRECTINPUT_VERSION, IID_IDirectInput8W,
                                            reinterpret_cast<void**>(&g_di), nullptr))))
-        return;
+        return nullptr;
     DIDEVICEINSTANCEW inst = {};
     inst.dwSize = sizeof inst;
     g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, find_sony, &inst, DIEDFL_ATTACHEDONLY);
-    if (inst.guidInstance == GUID{}) return;
+    if (inst.guidInstance == GUID{}) return nullptr;
     IDirectInputDevice8W* dev = nullptr;
-    if (FAILED(g_di->CreateDevice(inst.guidInstance, &dev, nullptr))) return;
+    if (FAILED(g_di->CreateDevice(inst.guidInstance, &dev, nullptr))) return nullptr;
     g_own_device = dev;
     DIPROPRANGE range = {};
     range.diph.dwSize = sizeof range;
@@ -270,19 +285,62 @@ void open_device(HWND hwnd) {
         dev->SetProperty(DIPROP_RANGE, &range.diph);
         dev->SetProperty(DIPROP_DEADZONE, &dead.diph);
         dev->Acquire();
-        g_dev = dev;
         hook_pad_methods(inst.guidInstance, "on connect");
         char line[256];
         std::snprintf(line, sizeof line, "gamepad: reading \"%ls\" through DirectInput, vid %04lx pid %04lx",
                       inst.tszProductName, static_cast<unsigned long>(LOWORD(inst.guidProduct.Data1)),
                       static_cast<unsigned long>(HIWORD(inst.guidProduct.Data1)));
-        log_line(line);
-    } else {
-        g_own_device = nullptr;
-        dev->Release();
+        search_log(line);
+        return dev;
+    }
+    g_own_device = nullptr;
+    dev->Release();
+    char line[96];
+    std::snprintf(line, sizeof line, "gamepad: cannot set up the DirectInput pad, hr 0x%08lx", static_cast<unsigned long>(hr));
+    search_log(line);
+    return nullptr;
+}
+
+DWORD WINAPI search_thread(LPVOID param) {
+    HWND hwnd = static_cast<HWND>(param);
+    for (;;) {
+        if (!g_have_pad) {
+            auto t0 = std::chrono::steady_clock::now();
+            IDirectInputDevice8W* dev = open_device(hwnd);
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            search_log("gamepad: DirectInput search took " + std::to_string(ms) + " ms" + (dev ? "" : ", no PlayStation pad"));
+            if (dev) {
+                g_have_pad = true;
+                g_found = dev;
+            }
+        }
+        WaitForSingleObject(g_wake, INFINITE);
+        // One plugged pad changes several devices in a row, and the new device needs a moment to start. A device
+        // that keeps changing must not hold the search off for good.
+        auto settle_end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < settle_end && WaitForSingleObject(g_wake, 1500) == WAIT_OBJECT_0) {
+        }
+    }
+}
+
+// A pad that still fails after Acquire is dropped: acquiring it again on every frame could cost time in Present.
+// A background search follows, for a pad that came back under another device path. A pad that fails again right
+// away would make that a loop, so only the first few losses search; after that the next device change does.
+void drop_device(HRESULT hr) {
+    if (g_lost_logs < 30) {
+        ++g_lost_logs;
         char line[96];
-        std::snprintf(line, sizeof line, "gamepad: cannot set up the DirectInput pad, hr 0x%08lx", static_cast<unsigned long>(hr));
+        std::snprintf(line, sizeof line, "gamepad: DirectInput pad lost, hr 0x%08lx", static_cast<unsigned long>(hr));
         log_line(line);
+    }
+    g_dev->Unacquire();
+    g_dev->Release();
+    g_dev = nullptr;
+    g_own_device = nullptr;
+    g_have_pad = false;
+    if (g_lost_searches < 10) {
+        ++g_lost_searches;
+        if (HANDLE wake = g_wake.load()) SetEvent(wake);
     }
 }
 
@@ -319,13 +377,26 @@ void install_dinput_hooks() {
         hook_pad_methods(id, "at start");
 }
 
-std::vector<PadFrame> read_dinput_pads(HWND hwnd) {
+void start_dinput_search(HWND hwnd) {
+    if (g_wake || !create_fn()) return;
+    HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!wake) return;
+    g_wake = wake;
+    HANDLE t = CreateThread(nullptr, 0, search_thread, hwnd, 0, nullptr);
+    if (t)
+        CloseHandle(t);
+    else
+        log_line("gamepad: cannot start the DirectInput search, error " + std::to_string(GetLastError()));
+}
+
+void dinput_devices_changed() {
+    if (HANDLE wake = g_wake.load()) SetEvent(wake);
+}
+
+std::vector<PadFrame> read_dinput_pads() {
     std::vector<PadFrame> pads;
-    ++g_frames;
-    if (!g_dev) {
-        if (hwnd && g_frames % 300 == 1) open_device(hwnd);
-        if (!g_dev) return pads;
-    }
+    if (!g_dev) g_dev = g_found.exchange(nullptr);
+    if (!g_dev) return pads;
     DIJOYSTATE2 js = {};
     g_dev->Poll();
     HRESULT hr = g_dev->GetDeviceState(sizeof js, &js);
@@ -334,7 +405,10 @@ std::vector<PadFrame> read_dinput_pads(HWND hwnd) {
         g_dev->Poll();
         hr = g_dev->GetDeviceState(sizeof js, &js);
     }
-    if (FAILED(hr)) return pads;
+    if (FAILED(hr)) {
+        drop_device(hr);
+        return pads;
+    }
     uint32_t raw = 0;
     for (int i = 0; i < 32; ++i)
         if (js.rgbButtons[i] & 0x80) raw |= 1u << i;
