@@ -11,10 +11,11 @@ namespace {
 struct Game {
     FrameWatch watch;
     double now = 0;
+    bool front = true;
     std::vector<std::string> lines;
 
     void frame(double frame_ms, double own_ms = 0.1) {
-        for (std::string& l : watch.present_started(now)) lines.push_back(l);
+        for (std::string& l : watch.present_started(now, front)) lines.push_back(l);
         watch.present_finished(now + own_ms);
         now += frame_ms;
     }
@@ -91,4 +92,46 @@ TEST_CASE("frame_watch: slow work of the switcher alone shows in the totals") {
     g.frame(16);
     REQUIRE(g.lines.size() == 1);
     CHECK(g.lines[0] == "minute totals: 3750 frames, 0 over 25 ms, 0 over 40 ms, worst 16 ms, switcher worst 3.0 ms");
+}
+
+TEST_CASE("frame_watch: frames in the background are not counted, one line when the game is back in front") {
+    Game g;
+    g.frames(3, 16);
+    g.front = false;
+    g.frames(300, 500);  // throttled by the Mac for two and a half minutes
+    CHECK(g.lines.empty());
+    g.front = true;
+    g.frames(3, 16);
+    REQUIRE(g.lines.size() == 1);
+    CHECK(g.lines[0] == "game was in the background 2.5 min, its frames not counted");
+}
+
+TEST_CASE("frame_watch: the gaps on the way into and out of the background are not counted") {
+    Game g;
+    g.frames(2, 16);
+    g.frame(3000);
+    g.front = false;
+    g.frame(16);
+    g.frame(4000);
+    g.front = true;
+    g.frames(2, 16);
+    REQUIRE(g.lines.size() == 1);
+    CHECK(g.lines[0] == "game was in the background 4.0 s, its frames not counted");
+
+    SUBCASE("a slow frame in front after that is logged again") {
+        g.frame(96, 80);
+        g.frame(16);
+        REQUIRE(g.lines.size() == 2);
+        CHECK(g.lines[1] == "slow frame 96 ms, switcher 80.0 ms");
+    }
+}
+
+TEST_CASE("frame_watch: a game started behind another window reports that time too") {
+    Game g;
+    g.front = false;
+    g.frames(10, 100);
+    g.front = true;
+    g.frames(2, 16);
+    REQUIRE(g.lines.size() == 1);
+    CHECK(g.lines[0] == "game was in the background 1.0 s, its frames not counted");
 }

@@ -3,12 +3,28 @@
 #include <algorithm>
 #include <cstdio>
 
-std::vector<std::string> FrameWatch::present_started(double now_ms) {
+namespace {
+
+std::string duration(double ms) {
+    char text[32];
+    if (ms < 60000)
+        std::snprintf(text, sizeof text, "%.1f s", ms / 1000);
+    else
+        std::snprintf(text, sizeof text, "%.1f min", ms / 60000);
+    return text;
+}
+
+}  // namespace
+
+std::vector<std::string> FrameWatch::present_started(double now_ms, bool front) {
     std::vector<std::string> lines;
+    if (!front && (last_front_ || !started_)) background_since_ = now_ms;
+    if (front && !last_front_)
+        lines.push_back("game was in the background " + duration(now_ms - background_since_) + ", its frames not counted");
     if (!started_) {
         started_ = true;
         period_start_ = now_ms;
-    } else {
+    } else if (front && last_front_) {
         // The switcher's time in the previous Present falls inside this gap.
         double gap = now_ms - last_start_;
         ++frames_;
@@ -28,6 +44,7 @@ std::vector<std::string> FrameWatch::present_started(double now_ms) {
         worst_ = std::max(worst_, gap);
         own_worst_ = std::max(own_worst_, own_);
     }
+    last_front_ = front;
     last_start_ = now_ms;
     own_ = 0;
     if (now_ms - period_start_ >= kPeriodMs) {

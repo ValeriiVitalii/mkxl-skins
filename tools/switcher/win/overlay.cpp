@@ -305,8 +305,17 @@ static HRESULT present_frame(IDXGISwapChain* swapchain) {
     return S_OK;
 }
 
+// By process rather than by window: Wine on the Mac hands the focus to its desktop window when another app comes
+// in front, and the swapchain's window need not be the top-level one GetForegroundWindow returns.
+static bool game_in_front() {
+    DWORD pid = 0;
+    HWND front = GetForegroundWindow();
+    return front && GetWindowThreadProcessId(front, &pid) && pid == GetCurrentProcessId();
+}
+
 HRESULT overlay_present(IDXGISwapChain* swapchain) {
-    for (const std::string& line : g_frame_watch.present_started(now_ms())) log_line(line);
+    double start = now_ms();
+    for (const std::string& line : g_frame_watch.present_started(start, game_in_front())) log_line(line);
     HRESULT hr = present_frame(swapchain);
     g_frame_watch.present_finished(now_ms());
     return hr;
