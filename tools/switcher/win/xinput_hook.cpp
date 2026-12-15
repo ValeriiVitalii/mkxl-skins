@@ -8,8 +8,10 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 
+#include "device_probe.h"
 #include "iat.h"
 #include "log.h"
 
@@ -21,7 +23,11 @@ static GetStateFn g_direct = nullptr;      // fallback when the entry is not fou
 static std::atomic<bool> g_blocked{false};
 static std::atomic<long> g_game_calls{0}, g_game_ok{0};
 static thread_local bool t_own_read = false;
-static int g_skip_frames[XUSER_MAX_COUNT] = {};
+// Empty slots are read only at start and after device changes (DeviceProbe). A slot the game itself read
+// successfully is read too: the game may have noticed a pad that the window's device changes missed.
+static std::mutex g_probe_mutex;
+static DeviceProbe g_probe;
+static std::atomic<unsigned> g_game_found{0};  // a bit per slot
 static bool g_connected[XUSER_MAX_COUNT] = {};
 static int g_frames = 0;
 
@@ -66,7 +72,10 @@ static DWORD WINAPI game_get_state(DWORD index, XINPUT_STATE* state) {
     DWORD r = next ? next(index, state) : ERROR_DEVICE_NOT_CONNECTED;
     if (t_own_read) return r;
     g_game_calls++;
-    if (r == ERROR_SUCCESS) g_game_ok++;
+    if (r == ERROR_SUCCESS) {
+        g_game_ok++;
+        if (index < XUSER_MAX_COUNT) g_game_found.fetch_or(1u << index);
+    }
     if (r == ERROR_SUCCESS && state && g_blocked) std::memset(&state->Gamepad, 0, sizeof state->Gamepad);
     return r;
 }
@@ -104,26 +113,30 @@ std::vector<PadFrame> read_pads() {
                  std::to_string(g_game_ok.load()) + " with a connected pad");
     }
     if (!fn) return pads;
+    bool probe_empty;
+    {
+        std::lock_guard<std::mutex> lock(g_probe_mutex);
+        probe_empty = g_probe.due(GetTickCount64());
+    }
+    unsigned game_found = g_game_found.exchange(0);
     t_own_read = true;
     for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
-        // XInputGetState on an empty slot is slow on Windows, so empty slots are probed about twice a second.
-        if (g_skip_frames[i] > 0) {
-            --g_skip_frames[i];
-            continue;
-        }
+        if (!g_connected[i] && !probe_empty && !(game_found & (1u << i))) continue;
         XINPUT_STATE s = {};
         bool ok = fn(i, &s) == ERROR_SUCCESS;
         if (ok != g_connected[i]) log_line("gamepad " + std::to_string(i) + (ok ? " connected" : " disconnected"));
         g_connected[i] = ok;
-        if (!ok) {
-            g_skip_frames[i] = 30;
-            continue;
-        }
+        if (!ok) continue;
         const XINPUT_GAMEPAD& g = s.Gamepad;
         pads.push_back({g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY});
     }
     t_own_read = false;
     return pads;
+}
+
+void xinput_devices_changed() {
+    std::lock_guard<std::mutex> lock(g_probe_mutex);
+    g_probe.device_changed(GetTickCount64());
 }
 
 void set_game_pad_blocked(bool blocked) { g_blocked = blocked; }

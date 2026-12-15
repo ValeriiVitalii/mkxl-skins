@@ -14,6 +14,7 @@
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 #include "dinput_pad.h"
+#include "frame_watch.h"
 #include "game_keys.h"
 #include "log.h"
 #include "pad.h"
@@ -37,7 +38,7 @@ static bool g_keyboard_nav = false;  // the window is driven by WASD and Enter r
 static std::atomic<bool> g_mouse_moved{false};
 static std::atomic<int> g_show_count{0};
 static int g_key_msg_logs = 0, g_nav_logs = 0, g_logged_show = -1;
-static ULONGLONG g_last_frame_tick = 0;
+static FrameWatch g_frame_watch;
 static uint16_t g_nav_last = 0xFFFF;
 static std::atomic<float> g_scale{1.0f};
 static std::atomic<bool> g_ready{false};
@@ -83,6 +84,10 @@ void overlay_set_visible(bool visible) {
 static bool is_mouse_msg(UINT msg) { return (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || msg == WM_MOUSELEAVE; }
 
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_DEVICECHANGE) {
+        dinput_devices_changed();
+        xinput_devices_changed();
+    }
     if (keys_hide_message(msg, wparam)) return 0;
     if (g_visible) {
         if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && g_key_msg_logs < 40) {
@@ -143,6 +148,7 @@ static bool init(IDXGISwapChain* swapchain) {
         SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&wndproc)));
     std::snprintf(line, sizeof line, "overlay ready scale=%.2f wndproc=%s", overlay_scale(), g_game_wndproc ? "hooked" : "FAILED");
     log_line(line + std::string(" font=") + g_font);
+    start_dinput_search(g_hwnd);
     return true;
 }
 
@@ -210,7 +216,18 @@ void overlay_before_resize() {
     }
 }
 
-HRESULT overlay_present(IDXGISwapChain* swapchain) {
+static double now_ms() {
+    static const double ticks_per_ms = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart) / 1000.0;
+    }();
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return static_cast<double>(c.QuadPart) / ticks_per_ms;
+}
+
+static HRESULT present_frame(IDXGISwapChain* swapchain) {
     if (g_failed) return S_OK;
     if (!g_inited) {
         g_inited = true;
@@ -223,7 +240,7 @@ HRESULT overlay_present(IDXGISwapChain* swapchain) {
     g_key_down = down;
     if (keys_take_close()) overlay_set_visible(false);
     std::vector<PadFrame> pads = read_pads();
-    std::vector<PadFrame> sony = read_dinput_pads(g_hwnd);
+    std::vector<PadFrame> sony = read_dinput_pads();
     pads.insert(pads.end(), sony.begin(), sony.end());
     PadFrame pad = merge_pads(pads);
     PadToggle::Result pr = g_pad_toggle.update(pad, g_visible);
@@ -254,7 +271,6 @@ HRESULT overlay_present(IDXGISwapChain* swapchain) {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    ULONGLONG now = GetTickCount64();
     bool new_show = g_logged_show != g_show_count;
     if (new_show) {
         g_logged_show = g_show_count;
@@ -264,10 +280,7 @@ HRESULT overlay_present(IDXGISwapChain* swapchain) {
         std::snprintf(line, sizeof line, "nav: opening %d, pad active %d, first frame delta %.0f ms", g_logged_show,
                       g_pad_active ? 1 : 0, ImGui::GetIO().DeltaTime * 1000.0f);
         log_line(line);
-    } else if (now - g_last_frame_tick > 250) {
-        log_line("nav: slow frame " + std::to_string(now - g_last_frame_tick) + " ms");
     }
-    g_last_frame_tick = now;
     g_draw();
     if (nav.buttons != g_nav_last && g_nav_logs < 16) {
         ++g_nav_logs;
@@ -290,4 +303,11 @@ HRESULT overlay_present(IDXGISwapChain* swapchain) {
         if (v) v->Release();
     if (saved_dsv) saved_dsv->Release();
     return S_OK;
+}
+
+HRESULT overlay_present(IDXGISwapChain* swapchain) {
+    for (const std::string& line : g_frame_watch.present_started(now_ms())) log_line(line);
+    HRESULT hr = present_frame(swapchain);
+    g_frame_watch.present_finished(now_ms());
+    return hr;
 }
