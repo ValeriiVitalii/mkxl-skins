@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include "imgui_internal.h"
@@ -33,6 +34,8 @@ constexpr float kPaletteCard = 200, kPalettePlate = 49, kCardMin = 100, kCardMax
 // ImGui keeps its focus on an item while the mouse is in use too (the last one clicked, or the first palette after
 // the window opens); the window follows it only while the gamepad or the keyboard drives it.
 bool focused_item() { return overlay_gamepad_active() && nav::focused(); }
+
+Controls g_controls;
 
 // The core keeps one state per hero. A skin belongs to one costume, so with a skin applied the hero's other
 // costumes are as the game ships them. Files changed by hand cannot be told apart by costume.
@@ -66,13 +69,14 @@ struct Button {
 };
 
 // A button the gamepad can reach, at its place in the middle column.
-Button button(const char* id, ImVec2 a, ImVec2 size, Row row, bool target = false) {
+Button button(const char* id, ImVec2 a, ImVec2 size, Row row, hints::Under what, bool target = false) {
     ImGui::SetCursorScreenPos(a);
     Button r{a, a + size, false, false, false};
     r.clicked = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
     nav::after_button(row.first, row.last, target);
     r.hovered = ImGui::IsItemHovered() && !overlay_gamepad_active();
     r.focused = focused_item();
+    if (r.focused) g_controls.under = what;
     return r;
 }
 
@@ -92,7 +96,7 @@ bool small_button(const char* text, ImVec2 a, ImVec2 size, bool idle, const Row*
     ImFont* f = st::fonts().small;
     Button r;
     if (row) {
-        r = button(text, a, size, *row);
+        r = button(text, a, size, *row, hints::Under::Button);
     } else {
         ImGui::SetCursorScreenPos(a);
         bool clicked = ImGui::InvisibleButton(text, size);
@@ -155,7 +159,7 @@ void draw_tabs(Dressing& d, const Grid& g) {
     for (size_t i = 0; i < n; ++i) {
         const Tab& tab = d.costume.tabs[i];
         ImGui::PushID(static_cast<int>(i));
-        Button r = button("tab", g.at(i), g.cell, g.row(i, n));
+        Button r = button("tab", g.at(i), g.cell, g.row(i, n), hints::Under::Tab);
         ImGui::PopID();
         dl->AddRectFilled(r.a, r.b, col(st::kRaised), u(kRound));
         frame(r, tab.id == d.fitting.chosen().tab);
@@ -223,7 +227,7 @@ void draw_card(Dressing& d, Session& session, const Tab& tab, size_t i, const Gr
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const KitItem& item = tab.items[i];
     ImGui::PushID(static_cast<int>(i));
-    Button r = button("item", g.at(i), g.cell, g.row(i, tab.items.size()));
+    Button r = button("item", g.at(i), g.cell, g.row(i, tab.items.size()), hints::Under::Item);
     ImGui::PopID();
     if (r.clicked) d.fitting.take_item(tab, item.id);
     if (r.hovered || r.focused) session.pointed = item.id;
@@ -385,7 +389,7 @@ void draw_palettes(Dressing& d, const Tab& tab, const Grid& g, bool cards) {
     for (size_t i = 0; i < n; ++i) {
         const KitPalette& p = tab.palettes[i];
         ImGui::PushID(static_cast<int>(i));
-        Button r = button("palette", g.at(i), g.cell, g.row(i, n), i == 0);
+        Button r = button("palette", g.at(i), g.cell, g.row(i, n), hints::Under::Palette, i == 0);
         ImGui::PopID();
         if (cards)
             palette_card(d, tab, p, r);
@@ -490,6 +494,7 @@ void draw_costumes(const Catalog& catalog, const HeroStates& heroes, Session& se
         std::string id = key(c);
         bool clicked = ImGui::InvisibleButton(id.c_str(), size, ImGuiButtonFlags_EnableNav);
         bool focused = focused_item();
+        if (focused) g_controls.under = hints::Under::Costume;
         if (clicked || focused) session.costume = id;
         bool selected = session.costume == id;
         if (selected) nav::after_selected_costume();
@@ -631,7 +636,11 @@ bool draw_fighter(Dressing& d, Session& session) {
     dl->AddRectFilled(bp, bp + bs, !ready ? st::kRaised : hovered ? st::kAccentHover : st::kAccent, u(kRound));
     st::text(dl, f.body, ImFloor(bp + (bs - st::text_size(f.body, caption)) * 0.5f), ready ? IM_COL32_WHITE : st::kTextDim, caption);
     if (focused) st::focus_ring(dl, bp, bp + bs, u(kRound), overlay_scale());
+    if (focused) g_controls.under = hints::Under::Apply;
+    g_controls.ready = ready;
     return ready && (clicked || ImGui::IsKeyPressed(kPadApply, false));
 }
+
+Controls take_controls() { return std::exchange(g_controls, Controls()); }
 
 }  // namespace panels

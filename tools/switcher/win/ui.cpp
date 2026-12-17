@@ -174,25 +174,13 @@ void apply_job(const Wanted& w) {
     if (r.ok) g_shared.applied = w.costume;
 }
 
-// sets: the selected costume has more than one, so the shoulder buttons have something to switch.
-std::vector<st::Hint> hints(bool sets) {
-    using H = st::Hint;
-    if (overlay_keyboard_nav())
-        return {{H::Key, "WASD"}, {H::Word, "выбор"}, {H::Key, "Enter"}, {H::Word, "надеть или снять"},
-                {H::Key, "Пробел"}, {H::Word, "применить"}, {H::Key, "Esc"}, {H::Word, "закрыть"}};
-    if (overlay_gamepad_active()) {
-        std::vector<st::Hint> out{{H::PadDown, ""}, {H::Word, "надеть или снять"}, {H::PadLeft, ""}, {H::Word, "применить"}};
-        if (sets) out.insert(out.end(), {{H::Key, overlay_sony_pad() ? "L1" : "LB"}, {H::Key, overlay_sony_pad() ? "R1" : "RB"}, {H::Word, "набор"}});
-        out.insert(out.end(), {{H::PadRight, ""}, {H::Word, "закрыть"}});
-        return out;
-    }
-    return {{H::Key, "Клик"}, {H::Word, "надеть или снять"}, {H::Key, g_hotkey_name}, {H::Key, "Esc"}, {H::Word, "закрыть"}};
-}
-
-void draw_footer(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::string& text, ImU32 dot, ImU32 color, bool sets) {
+void draw_footer(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::string& text, ImU32 dot, ImU32 color, hints::Input in) {
     float s = overlay_scale(), pad = u(18), cy = std::floor((a.y + b.y) * 0.5f);
     ImFont* font = st::fonts().small;
-    std::vector<st::Hint> hs = hints(sets);
+    using In = hints::Input;
+    in.device = overlay_keyboard_nav() ? In::Keyboard : !overlay_gamepad_active() ? In::Mouse : overlay_sony_pad() ? In::Sony : In::Xbox;
+    in.hotkey = g_hotkey_name;
+    std::vector<st::Hint> hs = hints::footer(in);
     float avail = b.x - a.x - 2 * pad, hints_w = st::hints_width(hs, s), dot_w = u(16);
     bool with_hints = text.empty() || st::text_size(font, text).x + dot_w <= avail - hints_w - u(20);
     if (!text.empty()) {
@@ -210,7 +198,7 @@ void draw_footer(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::string& text, Im
             }
         }
     }
-    if (with_hints) st::draw_hints(dl, ImVec2(b.x - pad - hints_w, cy), hs, s);
+    if (with_hints) st::draw_hints(dl, ImVec2(b.x - pad - hints_w, cy), hs, s, in.device == In::Sony);
 }
 
 }  // namespace
@@ -244,8 +232,8 @@ void draw_header(ImDrawList* dl, ImVec2 wp, ImVec2 size, float rounding, bool* o
     st::cross(dl, cp + ImVec2(close, close) * 0.5f, u(5), hovered ? st::kText : st::kTextDim, u(1.6f));
 }
 
-// Returns whether the selected costume has more than one set.
-bool draw_columns(const Catalog& catalog, const HeroStates& heroes, ImVec2 a, ImVec2 size, bool locked) {
+// Returns what the footer's hints depend on.
+hints::Input draw_columns(const Catalog& catalog, const HeroStates& heroes, ImVec2 a, ImVec2 size, bool locked) {
     float costumes_w = u(panels::kCostumesWidth), wardrobe_w = u(panels::kWardrobeWidth);
     auto column = [&](const char* id, float x, float w, ImVec2 padding, ImU32 bg, ImGuiWindowFlags flags = 0) {
         ImGui::SetCursorScreenPos(a + ImVec2(x, 0));
@@ -281,7 +269,12 @@ bool draw_columns(const Catalog& catalog, const HeroStates& heroes, ImVec2 a, Im
     ImGui::EndChild();
     if (apply) g_wanted = Wanted{panels::key(costume), costume.hero_id,
                                  *wardrobe::skin_of(catalog.skins, costume, d.fitting.chosen())};
-    return costume.tabs.size() > 1;
+    panels::Controls c = panels::take_controls();
+    hints::Input in;
+    in.under = c.under;
+    in.ready = c.ready;
+    in.sets = costume.tabs.size() > 1;
+    return in;
 }
 
 }  // namespace
@@ -350,7 +343,7 @@ void ui_draw() {
                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
     g_columns_drawn = false;
-    bool sets = false;
+    hints::Input controls;
     if (shown) {
         // Everything is inset by the window's 1 px border, which ImGui has already drawn.
         ImVec2 wp = ImGui::GetWindowPos() + ImVec2(1, 1), ws = ImGui::GetWindowSize() - ImVec2(2, 2);
@@ -366,16 +359,16 @@ void ui_draw() {
             st::text(dl, font, ImFloor(bp + (ImVec2(ws.x, body) - st::text_size(font, text)) * 0.5f), st::kTextDim, text);
         } else {
             g_columns_drawn = true;
-            sets = draw_columns(*catalog, *heroes, bp, ImVec2(ws.x, body), locked);
+            controls = draw_columns(*catalog, *heroes, bp, ImVec2(ws.x, body), locked);
         }
 
         ImVec2 f0 = wp + ImVec2(0, ws.y - footer), f1 = wp + ws;
         dl->AddRectFilled(f0, f1, st::kFooter, round, ImDrawFlags_RoundCornersBottom);
         dl->AddLine(f0, ImVec2(f1.x, f0.y), st::kHairline);
         if (locked)
-            draw_footer(dl, f0, f1, busy_text, st::kLabel, st::kTextDim, sets);
+            draw_footer(dl, f0, f1, busy_text, st::kLabel, st::kTextDim, controls);
         else
-            draw_footer(dl, f0, f1, status, status_ok ? st::kOk : st::kError, status_ok ? st::kTextSoft : st::kError, sets);
+            draw_footer(dl, f0, f1, status, status_ok ? st::kOk : st::kError, status_ok ? st::kTextSoft : st::kError, controls);
     }
     ImGui::End();
     if (g_wanted && !busy) {

@@ -151,7 +151,28 @@ float hints_width(const std::vector<Hint>& hints, float scale) {
     return w;
 }
 
-void draw_hints(ImDrawList* dl, ImVec2 left_center, const std::vector<Hint>& hints, float scale) {
+// A face button the way it is printed on the pad: a row of dots lit by place reads as the d-pad.
+static void face_button(ImDrawList* dl, ImVec2 c, float r, Hint::Kind kind, float scale, bool sony) {
+    const ImU32 kCross = IM_COL32(0x8f, 0xb4, 0xf0, 0xff), kSquare = IM_COL32(0xe0, 0x9c, 0xcb, 0xff);
+    const ImU32 kCircle = IM_COL32(0xf0, 0x7f, 0x7a, 0xff), kGreen = IM_COL32(0x8f, 0xd1, 0x6a, 0xff);
+    dl->AddCircleFilled(c, r, kKeyBorder);
+    dl->AddCircleFilled(c, r - 1, kKeyBg);
+    float half = std::round(r * 0.42f), w = std::max(1.5f, 1.6f * scale);
+    if (!sony) {
+        const char* letter = kind == Hint::PadDown ? "A" : kind == Hint::PadLeft ? "X" : "B";
+        ImFont* font = g_fonts.small;
+        ImVec2 size = text_size(font, letter);
+        text(dl, font, ImFloor(c - size * 0.5f), kind == Hint::PadDown ? kGreen : kind == Hint::PadLeft ? kCross : kCircle, letter);
+    } else if (kind == Hint::PadDown) {
+        cross(dl, c, half, kCross, w);
+    } else if (kind == Hint::PadLeft) {
+        dl->AddRect(c - ImVec2(half, half), c + ImVec2(half, half), kSquare, 0, 0, w);
+    } else {
+        dl->AddCircle(c, half + 0.5f * scale, kCircle, 0, w);
+    }
+}
+
+void draw_hints(ImDrawList* dl, ImVec2 left_center, const std::vector<Hint>& hints, float scale, bool sony) {
     ImFont* font = g_fonts.small;
     float x = std::floor(left_center.x), cy = std::floor(left_center.y), line = font->FontSize;
     for (const Hint& h : hints) {
@@ -165,11 +186,7 @@ void draw_hints(ImDrawList* dl, ImVec2 left_center, const std::vector<Hint>& hin
         } else if (h.kind == Hint::Word) {
             text(dl, font, ImVec2(x, cy - line * 0.5f), kTextDim, h.text);
         } else {
-            float r = w * 0.5f, dot = 2.6f * scale, reach = r - dot;
-            ImVec2 c(x + r, cy);
-            const ImVec2 dirs[] = {ImVec2(0, -1), ImVec2(1, 0), ImVec2(0, 1), ImVec2(-1, 0)};
-            int lit = h.kind == Hint::PadDown ? 2 : h.kind == Hint::PadLeft ? 3 : 1;
-            for (int i = 0; i < 4; ++i) dl->AddCircleFilled(c + dirs[i] * reach, dot, i == lit ? kFocus : kKeyBorder);
+            face_button(dl, ImVec2(x + w * 0.5f, cy), w * 0.5f, h.kind, scale, sony);
         }
         x += w + hint_gap(h, scale);
     }

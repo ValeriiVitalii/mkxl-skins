@@ -4,6 +4,7 @@
 #include <string>
 
 #include "catalog.h"
+#include "hints.h"
 #include "imgui.h"
 #include "overlay.h"
 
@@ -49,5 +50,12 @@ void draw_costumes(const Catalog& catalog, const HeroStates& heroes, Session& se
 void draw_wardrobe(Dressing& d, Session& session);
 // True when the choice is to be put into the game, be it the button here or its key on the gamepad.
 bool draw_fighter(Dressing& d, Session& session);
+
+// What the footer's hints depend on, as the columns drawn since the last call left it.
+struct Controls {
+    hints::Under under = hints::Under::None;  // where the gamepad's focus is
+    bool ready = false;                       // the apply button can be pressed
+};
+Controls take_controls();
 
 }  // namespace panels

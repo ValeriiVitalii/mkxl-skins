@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "hints.h"
 #include "imgui.h"
 #include "textures.h"
 
@@ -57,13 +58,9 @@ void focus_ring(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float scale)
 void cross(ImDrawList* dl, ImVec2 center, float half, ImU32 color, float thickness);
 void warning(ImDrawList* dl, ImVec2 top_left, float size, ImU32 color);
 
-// A key cap, the gamepad's face buttons with one of them lit (they are named differently on Xbox and PlayStation
-// pads, their places are the same), or a plain word.
-struct Hint {
-    enum Kind { Key, PadDown, PadRight, PadLeft, Word } kind;
-    std::string text;
-};
+using hints::Hint;
 float hints_width(const std::vector<Hint>& hints, float scale);
-void draw_hints(ImDrawList* dl, ImVec2 left_center, const std::vector<Hint>& hints, float scale);
+// sony: the face buttons are drawn as a PlayStation pad's signs, otherwise as an Xbox pad's letters.
+void draw_hints(ImDrawList* dl, ImVec2 left_center, const std::vector<Hint>& hints, float scale, bool sony);
 
 }  // namespace style
