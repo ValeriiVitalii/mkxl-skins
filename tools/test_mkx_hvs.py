@@ -77,6 +77,8 @@ def test_check_game_compares_asset_files_with_the_toc(tmp_path):
     (tmp_path / 'Skins' / 's').mkdir(parents=True)
     (tmp_path / 'Skins' / 's' / 'skin.json').write_text(json.dumps({'packages': {'A.xxx': {}, 'UI_B.xxx': {}}}))
     assert mkx_hvs.check_game(str(tmp_path)) == [('A.xxx', True), ('UI_B.xxx', True)]
+    (tmp_path / 'Skins' / 's' / 'skin.json').write_text(json.dumps({'format': 2, 'files': {'A.xxx': {}}}))
+    assert mkx_hvs.check_game(str(tmp_path)) == [('A.xxx', True)]
     data[0x3000] ^= 1
     (tmp_path / 'Asset' / 'A.xxx').write_bytes(data)
     assert mkx_hvs.check_game(str(tmp_path), ['A.xxx']) == [('A.xxx', False)]

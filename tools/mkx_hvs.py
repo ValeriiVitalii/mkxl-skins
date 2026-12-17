@@ -202,8 +202,9 @@ def check_game(game, files=None):
     """[(файл, пройдёт ли проверку)] для файлов из Asset/. Файл, которого нет в оглавлении, игра не проверяет."""
     toc = read_toc(game)
     if files is None:
-        files = sorted({f for meta in glob.glob(os.path.join(game, 'Skins', '*', 'skin.json'))
-                        for f in json.load(open(meta, encoding='utf-8'))['packages']})
+        skins = [json.load(open(meta, encoding='utf-8')) for meta in glob.glob(os.path.join(game, 'Skins', '*', 'skin.json'))]
+        # У комплекта (формат 2) список файлов лежит в files, у отдельного пункта — в packages.
+        files = sorted({f for skin in skins for f in skin.get('files', skin.get('packages', {}))})
     out = []
     for name in files:
         entry = toc.get(name.lower())
